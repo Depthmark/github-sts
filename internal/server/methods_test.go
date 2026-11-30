@@ -97,10 +97,19 @@ func TestNew_AcceptedMethodsReachTheirHandler(t *testing.T) {
 // and no bundle, and shuts the server down when the test ends.
 func newRoutingTestHandler(t *testing.T) http.Handler {
 	t.Helper()
+	h, _ := newChainTestHandler(t, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return h
+}
+
+// newChainTestHandler is newRoutingTestHandler with the logger New gets, and
+// it returns the registry New registered its metrics into.
+func newChainTestHandler(t *testing.T, slogger *slog.Logger) (http.Handler, *prometheus.Registry) {
+	t.Helper()
 	// metrics.Register panics on a second call against one registry, and New
 	// calls it, so every server here registers into its own.
+	registry := prometheus.NewRegistry()
 	previousRegisterer := prometheus.DefaultRegisterer
-	prometheus.DefaultRegisterer = prometheus.NewRegistry()
+	prometheus.DefaultRegisterer = registry
 	t.Cleanup(func() { prometheus.DefaultRegisterer = previousRegisterer })
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -118,7 +127,7 @@ func newRoutingTestHandler(t *testing.T) http.Handler {
 		BundleEnforcement: config.BundleEnforcementOptional,
 		Audit:             config.AuditConfig{BufferSize: 1},
 	}
-	srv, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv, err := New(cfg, slogger)
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
@@ -127,5 +136,5 @@ func newRoutingTestHandler(t *testing.T) http.Handler {
 			t.Errorf("Shutdown() error: %v", err)
 		}
 	})
-	return srv.httpServer.Handler
+	return srv.httpServer.Handler, registry
 }

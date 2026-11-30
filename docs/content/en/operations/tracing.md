@@ -29,7 +29,7 @@ Use the corresponding `GITHUBSTS_TRACING_*` environment variables for the scalar
 
 ## Read an exchange trace
 
-The root span is named `GET /sts/exchange` or `POST /sts/exchange`. For a request that reaches OIDC handling, its `sts.result` attribute uses the same closed result set as the audit event. Requests rejected earlier for their HTTP method, shape, fields, or scope contain the HTTP status without `sts.result`. Request stages appear as sibling spans so their durations form a readable waterfall:
+The root span is named `GET /sts/exchange` or `POST /sts/exchange`. A request with a method outside the [nine standard HTTP methods]({{< relref "/reference/metrics#http-metrics" >}}) gets a root span named `HTTP` followed by the route, such as `HTTP /sts/exchange`, so a caller cannot create span names. For a request that reaches OIDC handling, its `sts.result` attribute uses the same closed result set as the audit event. Requests rejected earlier for their HTTP method, shape, fields, or scope contain the HTTP status without `sts.result`. Request stages appear as sibling spans so their durations form a readable waterfall:
 
 | Span | Operation |
 |---|---|
@@ -77,6 +77,8 @@ Authorization denials such as `policy_denied` and `org_policy_denied` remain sta
 ## Data safety
 
 Spans never include bearer tokens, GitHub installation tokens, App JWT values, private keys, authorization headers, request bodies, raw claims maps, registry credentials, or upstream response bodies. Error spans use bounded `error.type` values instead of raw error messages. Audit logs remain the detailed record for authorization decisions.
+
+github-sts cuts each request value on the HTTP server span to 256 bytes: an unknown method, the path, `User-Agent`, `Host`, and the first `X-Forwarded-For` entry. A caller cannot grow a span, or a metric the Collector derives from spans, by sending long values. github-sts does not cut exchange attributes, so they always match the audit event.
 
 ## Verify the trace
 

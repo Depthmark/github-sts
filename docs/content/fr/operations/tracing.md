@@ -30,7 +30,7 @@ Utilisez les variables d'environnement `GITHUBSTS_TRACING_*` correspondantes pou
 
 ## Lire une trace d'échange
 
-Le span racine s'appelle `GET /sts/exchange` ou `POST /sts/exchange`. Pour une requête qui atteint le traitement OIDC, son attribut `sts.result` utilise le même ensemble fermé de résultats que l'événement d'audit. Les requêtes refusées plus tôt à cause de la méthode HTTP, de leur forme, de leurs champs ou de leur portée contiennent le statut HTTP sans `sts.result`. Les étapes de la requête apparaissent comme des spans de même niveau pour que leurs durées forment une chronologie lisible :
+Le span racine s'appelle `GET /sts/exchange` ou `POST /sts/exchange`. Une requête dont la méthode ne fait pas partie des [neuf méthodes HTTP standard]({{< relref "/reference/metrics#http-metrics" >}}) reçoit un span racine nommé `HTTP` suivi de la route, par exemple `HTTP /sts/exchange`, donc un appelant ne peut pas créer de noms de span. Pour une requête qui atteint le traitement OIDC, son attribut `sts.result` utilise le même ensemble fermé de résultats que l'événement d'audit. Les requêtes refusées plus tôt à cause de la méthode HTTP, de leur forme, de leurs champs ou de leur portée contiennent le statut HTTP sans `sts.result`. Les étapes de la requête apparaissent comme des spans de même niveau pour que leurs durées forment une chronologie lisible :
 
 | Span | Opération |
 |---|---|
@@ -78,6 +78,8 @@ Les refus d'autorisation comme `policy_denied` et `org_policy_denied` conservent
 ## Protection des données
 
 Les spans ne contiennent jamais les jetons porteurs, les jetons d'installation GitHub, les valeurs des JWT de l'App, les clés privées, les en-têtes d'autorisation, les corps de requêtes, les ensembles bruts de claims, les identifiants de registre ou les corps de réponses externes. Les spans en erreur utilisent des valeurs `error.type` bornées plutôt que les messages d'erreur bruts. Les journaux d'audit restent la source détaillée des décisions d'autorisation.
+
+github-sts tronque à 256 octets chaque valeur de la requête sur le span serveur HTTP : une méthode inconnue, le chemin, `User-Agent`, `Host` et la première entrée de `X-Forwarded-For`. Un appelant ne peut pas faire grossir un span, ni une métrique que le Collector dérive des spans, en envoyant de longues valeurs. github-sts ne tronque pas les attributs d'échange, donc ils correspondent toujours à l'événement d'audit.
 
 ## Vérifier la trace
 
