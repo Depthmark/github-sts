@@ -40,14 +40,24 @@ func spanAttribute(span sdktrace.ReadOnlySpan, key string) string {
 
 func TestAppJWTSpansDistinguishSigningFromCacheHits(t *testing.T) {
 	provider, recorder := githubTraceRecorder(t)
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "app-2", 12345, generateTestKey(t)), "https://api.github.com", nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	p := newTestProvider(t, "test-app", "app-2", 12345, generateTestKey(t), srv.URL, nil)
 
+	// Two requests as the App: the first signs the JWT, the second reuses it.
 	ctx, root := provider.Tracer("test").Start(context.Background(), "root")
-	if _, err := p.GenerateAppJWT(ctx); err != nil {
-		t.Fatalf("first GenerateAppJWT: %v", err)
-	}
-	if _, err := p.GenerateAppJWT(ctx); err != nil {
-		t.Fatalf("second GenerateAppJWT: %v", err)
+	for i := range 2 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/app", nil)
+		if err != nil {
+			t.Fatalf("building request %d: %v", i+1, err)
+		}
+		resp, err := p.appClient.Do(req)
+		if err != nil {
+			t.Fatalf("request %d as the App: %v", i+1, err)
+		}
+		_ = resp.Body.Close()
 	}
 	root.End()
 
@@ -85,7 +95,7 @@ func TestPolicyToken422HasPurposeAndSafeErrorType(t *testing.T) {
 	defer srv.Close()
 
 	client := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
-	p := NewAppTokenProvider(newTestCredential(t, "test-actions-app", "app-2", 12345, generateTestKey(t)), srv.URL, client)
+	p := newTestProvider(t, "test-actions-app", "app-2", 12345, generateTestKey(t), srv.URL, client)
 	ctx, root := provider.Tracer("test").Start(context.Background(), "sts.policy.load")
 	_, err := p.GetInstallationToken(ctx, "myorg/policies", map[string]string{"contents": "read"}, nil, "policy_loader")
 	root.End()
@@ -135,7 +145,7 @@ func TestRepositoryAccessRefusalHasOwnErrorType(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := NewAppTokenProvider(newTestCredential(t, "test-actions-app", "app-2", 12345, generateTestKey(t)), srv.URL, nil)
+	p := newTestProvider(t, "test-actions-app", "app-2", 12345, generateTestKey(t), srv.URL, nil)
 	ctx, root := provider.Tracer("test").Start(context.Background(), "github.target.resolve")
 	_, err := p.GetInstallationToken(ctx, "myorg/newrepo", map[string]string{"metadata": "read"}, []string{"newrepo"}, "target_resolver")
 	root.End()

@@ -29,8 +29,8 @@ type AppConfig struct {
 // background pollers (RateLimitPoller, ReachabilityProber), which sweep
 // every instance of every configured app on a fixed interval rather than
 // going through AppPool/AppTokenProvider. Each poller keeps its own
-// installation-token cache, isolated from the exchange-path request flow; the
-// App JWT comes from the instance's shared AppCredentialSource.
+// installation-token cache, isolated from the exchange-path request flow; its
+// requests as the App go through the instance's shared AppCredentialSource.
 // For a non-pooled app, this is that app's single normalized instance.
 type PoolInstanceConfig struct {
 	LogicalApp string // the app name callers pass as ?app=
@@ -286,11 +286,7 @@ func (p *RateLimitPoller) getInstallations(ctx context.Context, key poolInstance
 	}
 	p.mu.Unlock()
 
-	appJWT, err := p.signJWT(ctx, cfg)
-	if err != nil {
-		return nil, err
-	}
-
+	client := cfg.Credential.Client(p.httpClient)
 	var installations []installationEntry
 	nextURL := fmt.Sprintf("%s/app/installations?per_page=100", p.apiURL)
 
@@ -299,11 +295,13 @@ func (p *RateLimitPoller) getInstallations(ctx context.Context, key poolInstance
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+appJWT)
 		req.Header.Set("Accept", "application/vnd.github+json")
 
-		resp, err := p.httpClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
+			if credErr := appCredentialFailure(err); credErr != nil {
+				return nil, credErr
+			}
 			return nil, err
 		}
 
@@ -348,11 +346,6 @@ func (p *RateLimitPoller) getOrCreateToken(ctx context.Context, cacheKey tokenCa
 	}
 	p.mu.Unlock()
 
-	appJWT, err := p.signJWT(ctx, cfg)
-	if err != nil {
-		return tokenEntry{}, err
-	}
-
 	body, err := json.Marshal(map[string]any{"permissions": probeTokenPermissions})
 	if err != nil {
 		return tokenEntry{}, err
@@ -362,12 +355,14 @@ func (p *RateLimitPoller) getOrCreateToken(ctx context.Context, cacheKey tokenCa
 	if err != nil {
 		return tokenEntry{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+appJWT)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := p.httpClient.Do(req)
+	resp, err := cfg.Credential.Client(p.httpClient).Do(req)
 	if err != nil {
+		if credErr := appCredentialFailure(err); credErr != nil {
+			return tokenEntry{}, credErr
+		}
 		return tokenEntry{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -522,11 +517,6 @@ func (p *RateLimitPoller) armResetProbe(key poolInstanceKey, resetAt time.Time) 
 		}
 	})
 	p.resetTimers[key] = rt
-}
-
-func (p *RateLimitPoller) signJWT(ctx context.Context, cfg AppConfig) (string, error) {
-	token, _, err := cfg.Credential.appJWT(ctx)
-	return token, err
 }
 
 // parseLinkNext extracts the "next" URL from a GitHub Link header.

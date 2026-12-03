@@ -3,10 +3,7 @@
 package config
 
 import (
-	"crypto/rsa"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"math"
 	"net"
@@ -21,8 +18,8 @@ import (
 	"github.com/depthmark/github-sts/internal/bundle"
 	"github.com/depthmark/github-sts/internal/oidc"
 	"github.com/depthmark/github-sts/internal/policy"
-	"github.com/depthmark/github-sts/internal/signer"
 	"github.com/depthmark/github-sts/internal/yamlstrict"
+	"github.com/depthmark/go-ghkit"
 	"gopkg.in/yaml.v3"
 )
 
@@ -38,9 +35,9 @@ var namePattern = regexp.MustCompile(`^[a-zA-Z0-9._/\-]+$`)
 const maxNameLen = 100
 
 // guidPattern matches a Microsoft Entra client or tenant ID, in any case. The
-// rule repeats the one in internal/signer/azure, which checks it again when it
-// opens a key: internal/config does not import the one package that links the
-// Azure SDK (ADR github-sts/0018, point 3).
+// rule repeats the one in go-ghkit/azure, which checks it again when it opens
+// a key: internal/config does not import the one module that links the Azure
+// SDK (ADR github-sts/0018, point 3).
 var guidPattern = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
 
 // Settings is the top-level configuration struct.
@@ -181,10 +178,9 @@ type AppInstanceConfig struct {
 	// private key never enters this process (ADR github-sts/0018).
 	Signer SignerConfig `yaml:"signer"`
 
-	// ParsedKey is the RSA private key parsed from PrivateKey or
-	// PrivateKeyPath. Not serialized — populated during Load(). Nil when the
-	// instance uses Signer.
-	ParsedKey *rsa.PrivateKey `yaml:"-"`
+	// PEMSigner signs with the key in PrivateKey or PrivateKeyPath. Not
+	// serialized: Load populates it. Nil when the instance uses Signer.
+	PEMSigner *ghkit.PEMSigner `yaml:"-"`
 }
 
 // SignerConfig names a GitHub App key held by a key management service, and
@@ -212,10 +208,14 @@ type CloudIdentityConfig struct {
 	Azure *AzureIdentityConfig `yaml:"azure"`
 }
 
+// ProviderAzure names Azure Key Vault (and Managed HSM), the provider of a
+// cloud_identities entry with an azure block.
+const ProviderAzure = "azure"
+
 // Provider returns the signer provider this identity authenticates to.
 func (c CloudIdentityConfig) Provider() string {
 	if c.Azure != nil {
-		return signer.ProviderAzure
+		return ProviderAzure
 	}
 	return ""
 }
@@ -1326,10 +1326,9 @@ func (s *Settings) parsePrivateKeys() error {
 				continue
 			}
 
-			var pemData []byte
-			if inst.PrivateKey != "" {
-				pemData = []byte(inst.PrivateKey)
-			} else {
+			field, pemData := "private_key", []byte(inst.PrivateKey)
+			if inst.PrivateKey == "" {
+				field = "private_key_path"
 				data, err := os.ReadFile(inst.PrivateKeyPath)
 				if err != nil {
 					return fmt.Errorf("app %q instance %q: reading private key file: %w", name, inst.Name, err)
@@ -1337,26 +1336,14 @@ func (s *Settings) parsePrivateKeys() error {
 				pemData = data
 			}
 
-			block, _ := pem.Decode(pemData)
-			if block == nil {
-				return fmt.Errorf("app %q instance %q: invalid PEM data", name, inst.Name)
-			}
-
-			key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+			// go-ghkit takes the key as GitHub generates it and nothing else:
+			// one PEM block, no headers, PKCS #1 or PKCS #8, RSA of 2048 bits
+			// or more. Its errors hold no key material.
+			pemSigner, err := ghkit.NewPEMSigner(pemData)
 			if err != nil {
-				// Try PKCS8 as fallback.
-				parsed, err2 := x509.ParsePKCS8PrivateKey(block.Bytes)
-				if err2 != nil {
-					return fmt.Errorf("app %q instance %q: parsing private key: %w", name, inst.Name, err)
-				}
-				rsaKey, ok := parsed.(*rsa.PrivateKey)
-				if !ok {
-					return fmt.Errorf("app %q instance %q: private key is not RSA", name, inst.Name)
-				}
-				key = rsaKey
+				return fmt.Errorf("app %q instance %q: %s: %w: use the .pem file GitHub generated for the App", name, inst.Name, field, err)
 			}
-
-			inst.ParsedKey = key
+			inst.PEMSigner = pemSigner
 		}
 		s.Apps[name] = app
 	}

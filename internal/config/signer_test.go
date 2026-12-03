@@ -62,7 +62,7 @@ func TestLoad_SignerFlatForm(t *testing.T) {
 	if inst.Signer.CloudIdentity != "vault-one" || inst.Signer.KeyID != testKeyID {
 		t.Errorf("Instances[0].Signer = %+v, want the flat signer", inst.Signer)
 	}
-	if inst.ParsedKey != nil {
+	if inst.PEMSigner != nil {
 		t.Error("an instance with a signer must hold no parsed private key")
 	}
 	if inst.Name != "123456" {
@@ -106,8 +106,8 @@ func TestLoad_SignerCloudIdentities(t *testing.T) {
 		{"checkout", 1, "vault-one"},
 	} {
 		inst := cfg.Apps[tt.app].Instances[tt.i]
-		if inst.Signer.CloudIdentity != tt.identity || inst.ParsedKey != nil {
-			t.Errorf("%s instance %d: Signer %+v, parsed key %v; want identity %q and no key", tt.app, tt.i, inst.Signer, inst.ParsedKey != nil, tt.identity)
+		if inst.Signer.CloudIdentity != tt.identity || inst.PEMSigner != nil {
+			t.Errorf("%s instance %d: Signer %+v, PEM signer %v; want identity %q and no key", tt.app, tt.i, inst.Signer, inst.PEMSigner != nil, tt.identity)
 		}
 	}
 	two := cfg.CloudIdentities["vault-two"]

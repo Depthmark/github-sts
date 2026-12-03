@@ -2,86 +2,64 @@ package github
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"strconv"
-	"sync"
+	"net/http"
+	"net/url"
 	"time"
 
-	"github.com/depthmark/github-sts/internal/signer"
 	ststracing "github.com/depthmark/github-sts/internal/tracing"
-	"github.com/golang-jwt/jwt/v5"
+	"github.com/depthmark/go-ghkit"
 	"go.opentelemetry.io/otel/trace"
-	"golang.org/x/sync/singleflight"
 )
 
-const (
-	// appJWTLifetime is how far in the future the App JWT expires. GitHub
-	// rejects an exp more than 10 minutes out.
-	appJWTLifetime = 10 * time.Minute
-
-	// appJWTBackdate moves iat into the past to absorb clock drift between
-	// this host and GitHub, as GitHub's documentation recommends.
-	appJWTBackdate = 60 * time.Second
-
-	// appJWTCacheTTL controls how long the signed App JWT is reused. The JWT
-	// itself is valid for 10 minutes; we cache for 9 minutes to leave a
-	// 1-minute safety margin. With a key in a vault, this is also what bounds
-	// the vault to one signature per App instance every 9 minutes, whoever
-	// asks.
-	appJWTCacheTTL = 9 * time.Minute
-
-	// appJWTSignTimeout bounds one signature, whoever is waiting for it. A
-	// vault normally answers in tens of milliseconds; this only matters when
-	// it does not, and keeps every waiting request from hanging with it.
-	appJWTSignTimeout = 10 * time.Second
-)
+// appJWTLifetime is how far in the future the App JWT expires. GitHub rejects
+// an exp more than 10 minutes out. go-ghkit renews a cached JWT a minute
+// before it expires, so an instance asks its key for one signature every 9
+// minutes, whoever needs the JWT; with a key in a vault, that bounds the
+// vault's load too.
+const appJWTLifetime = 10 * time.Minute
 
 // ErrAppCredential marks a failure to obtain the credential that
 // authenticates as the GitHub App itself. Nothing was sent to GitHub: the key
 // could not sign, or its vault could not be reached.
 var ErrAppCredential = errors.New("github app credential unavailable")
 
-type cachedJWT struct {
-	token     string
-	expiresAt time.Time
-}
-
-// AppCredentialSource hands out the credential that authenticates as one
-// physical GitHub App, and is the only code in this package that knows how it
-// is produced. Today that is an App JWT signed by a signer.Key, whether the
-// private key is in this process or in a vault. GitHub's planned federated
-// credentials for Apps (github/roadmap#1288) would replace the signer here and
-// nowhere else (ADR github-sts/0018, point 1).
+// AppCredentialSource is the credential that authenticates as one physical
+// GitHub App, and the only code in this package that knows how it is
+// produced: a go-ghkit App whose JWT a ghkit.Signer signs, in this process or
+// in a vault. It never hands the JWT out: a request goes to GitHub as the App
+// through Client, whose transport attaches the JWT for the API host alone
+// (ADR githubauth/0003). GitHub's planned federated credentials for Apps
+// (github/roadmap#1288) would replace the signer here and nowhere else (ADR
+// github-sts/0018, point 1).
 //
 // One source is shared by an instance's AppTokenProvider and by both
-// background pollers, so a vault-held key is asked for one signature per cache
-// period, whichever of them needs the JWT first.
+// background pollers, so a vault-held key is asked for one signature per
+// cache period, whichever of them needs the JWT first.
 type AppCredentialSource struct {
 	appName  string
 	instance string
 	appID    int64
-	key      signer.Key
-	now      func() time.Time
-
-	mu     sync.Mutex
-	cached cachedJWT // guarded by mu
-
-	flight singleflight.Group
+	app      *ghkit.App
 }
 
 // NewAppCredentialSource returns the credential source for one physical
-// GitHub App. appName and instance label its spans, as on AppTokenProvider.
-func NewAppCredentialSource(appName, instance string, appID int64, key signer.Key) *AppCredentialSource {
-	return &AppCredentialSource{
-		appName:  appName,
-		instance: instance,
-		appID:    appID,
-		key:      key,
-		now:      time.Now,
+// GitHub App, whose JWT signer signs and whose requests go to apiURL's host
+// alone. appName and instance label its spans and errors, as on
+// AppTokenProvider.
+func NewAppCredentialSource(appName, instance string, appID int64, signer ghkit.Signer, apiURL string) (*AppCredentialSource, error) {
+	s := &AppCredentialSource{appName: appName, instance: instance, appID: appID}
+	app, err := ghkit.New(ghkit.AppID(appID), signer,
+		ghkit.WithBaseURL(apiURL),
+		ghkit.WithJWTLifetime(appJWTLifetime),
+		ghkit.WithTrace(s.trace()),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("app %q instance %q: %w", appName, instance, err)
 	}
+	s.app = app
+	return s, nil
 }
 
 // AppID returns the GitHub App ID this source authenticates as.
@@ -94,88 +72,88 @@ func (s *AppCredentialSource) AppID() int64 {
 // unreachable vault) stops the broker before it takes traffic, rather than
 // failing every exchange later.
 func (s *AppCredentialSource) Prime(ctx context.Context) error {
-	_, _, err := s.appJWT(ctx)
+	return s.credentialError(s.app.Prime(ctx))
+}
+
+// Client returns a copy of base whose requests go to GitHub as the App: its
+// transport wraps base's and attaches the App JWT to requests for the API
+// host, refusing any other before it is sent. A request it cannot sign for
+// fails with an error wrapping ErrAppCredential, and nothing is sent. Use it
+// for App-level calls only: a request that carries an installation token goes
+// through base, since the transport refuses one that has a credential.
+func (s *AppCredentialSource) Client(base *http.Client) *http.Client {
+	c := *base
+	c.Transport = credentialTransport{source: s, next: s.app.Transport(base.Transport)}
+	return &c
+}
+
+// credentialTransport marks a failed signature with ErrAppCredential, the
+// error this package's callers branch on.
+type credentialTransport struct {
+	source *AppCredentialSource
+	next   http.RoundTripper
+}
+
+func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	return resp, t.source.credentialError(err)
+}
+
+// credentialError wraps a failure to sign the App JWT with ErrAppCredential
+// and the instance's name, and returns any other error as it is.
+func (s *AppCredentialSource) credentialError(err error) error {
+	if err == nil || !errors.Is(err, ghkit.ErrSign) {
+		return err
+	}
+	return fmt.Errorf("%w: app %q instance %q: %w", ErrAppCredential, s.appName, s.instance, err)
+}
+
+// appCredentialFailure returns the credential failure in err, a request the
+// App's transport could not sign for, without the *url.Error the client
+// wraps it in; or nil when err is another failure.
+func appCredentialFailure(err error) error {
+	if !errors.Is(err, ErrAppCredential) {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
 	return err
 }
 
-// appJWT returns a valid App JWT and says how it was obtained: "hit" from
-// the cache, "miss" when this call waited for a new signature alone, and
-// "shared" when other callers waited for the same one.
-func (s *AppCredentialSource) appJWT(ctx context.Context) (string, string, error) {
-	if token, ok := s.cachedToken(); ok {
-		return token, "hit", nil
+// trace opens, from go-ghkit's hooks, the spans an App JWT request has here:
+// github.app_jwt.get with its cache result, and github.app_jwt.sign under it
+// only when the request starts a signature. go-ghkit runs the signature on
+// the context JWTStart returned, so the sign span nests under the get span of
+// the request that started it.
+func (s *AppCredentialSource) trace() *ghkit.Trace {
+	return &ghkit.Trace{
+		JWTStart: func(ctx context.Context) context.Context {
+			ctx, _ = ststracing.Tracer().Start(ctx, "github.app_jwt.get",
+				trace.WithAttributes(ststracing.CacheAttributes(s.appName, s.instance, "app_jwt", "")...),
+			)
+			return ctx
+		},
+		JWTDone: func(ctx context.Context, result ghkit.CacheResult, err error) {
+			span := trace.SpanFromContext(ctx)
+			span.SetAttributes(ststracing.AttrCacheResult.String(string(result)))
+			endGitHubSpan(span, s.credentialError(err))
+		},
+		SignStart: func(ctx context.Context) context.Context {
+			ctx, _ = ststracing.Tracer().Start(ctx, "github.app_jwt.sign",
+				trace.WithAttributes(ststracing.GitHubOperationAttributes(s.appName, s.instance, "sign_app_jwt", "")...),
+			)
+			return ctx
+		},
+		SignDone: func(ctx context.Context, err error) {
+			span := trace.SpanFromContext(ctx)
+			if err != nil {
+				ststracing.MarkError(span, "github_app_jwt_sign_failed")
+			} else {
+				span.SetAttributes(ststracing.StageResult("success"))
+			}
+			span.End()
+		},
 	}
-
-	// One signature serves every caller that arrives while it is in flight,
-	// so a vault sees one request however many exchanges need the JWT. It
-	// runs detached from the first caller's cancellation: a client that
-	// disconnects must not fail everyone else waiting on the same signature.
-	// The timeout bounds it instead, and each caller still stops waiting when
-	// its own context ends.
-	ch := s.flight.DoChan("app_jwt", func() (any, error) {
-		if token, ok := s.cachedToken(); ok {
-			return token, nil
-		}
-		signCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appJWTSignTimeout)
-		defer cancel()
-		return s.sign(signCtx)
-	})
-
-	select {
-	case res := <-ch:
-		if res.Err != nil {
-			return "", "miss", res.Err
-		}
-		result := "miss"
-		if res.Shared {
-			result = "shared"
-		}
-		return res.Val.(string), result, nil
-	case <-ctx.Done():
-		return "", "miss", ctx.Err()
-	}
-}
-
-func (s *AppCredentialSource) cachedToken() (string, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cached.token != "" && s.now().Before(s.cached.expiresAt) {
-		return s.cached.token, true
-	}
-	return "", false
-}
-
-// sign builds the App JWT and has the key sign it. The signing input is
-// built exactly as golang-jwt builds it, so a PEM-backed instance sends
-// GitHub the same token it did before signing moved behind signer.Key.
-func (s *AppCredentialSource) sign(ctx context.Context) (string, error) {
-	ctx, span := ststracing.Tracer().Start(ctx, "github.app_jwt.sign",
-		trace.WithAttributes(ststracing.GitHubOperationAttributes(s.appName, s.instance, "sign_app_jwt", "")...),
-	)
-	defer span.End()
-
-	now := s.now()
-	claims := jwt.MapClaims{
-		"iat": now.Add(-appJWTBackdate).Unix(),
-		"exp": now.Add(appJWTLifetime).Unix(),
-		"iss": strconv.FormatInt(s.appID, 10),
-	}
-	signingInput, err := jwt.NewWithClaims(jwt.SigningMethodRS256, claims).SigningString()
-	if err != nil {
-		ststracing.MarkError(span, "github_app_jwt_sign_failed")
-		return "", fmt.Errorf("%w: encoding the App JWT for app %q instance %q: %w", ErrAppCredential, s.appName, s.instance, err)
-	}
-	digest := sha256.Sum256([]byte(signingInput))
-	sig, err := s.key.SignRS256(ctx, digest[:])
-	if err != nil {
-		ststracing.MarkError(span, "github_app_jwt_sign_failed")
-		return "", fmt.Errorf("%w: signing the App JWT for app %q instance %q: %w", ErrAppCredential, s.appName, s.instance, err)
-	}
-	span.SetAttributes(ststracing.StageResult("success"))
-
-	token := signingInput + "." + base64.RawURLEncoding.EncodeToString(sig)
-	s.mu.Lock()
-	s.cached = cachedJWT{token: token, expiresAt: now.Add(appJWTCacheTTL)}
-	s.mu.Unlock()
-	return token, nil
 }

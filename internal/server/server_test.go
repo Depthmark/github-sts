@@ -284,7 +284,7 @@ func TestNew_WiresEndpointAuthentication(t *testing.T) {
 			ShutdownTimeout: time.Second,
 		},
 		Apps: map[string]config.AppConfig{
-			"test": {Instances: []config.AppInstanceConfig{{AppID: 1, ParsedKey: key}}},
+			"test": {Instances: []config.AppInstanceConfig{{AppID: 1, PEMSigner: pemSignerOf(t, key)}}},
 		},
 		OIDC: config.OIDCConfig{
 			AllowedIssuers: []string{"https://issuer.example.com"},

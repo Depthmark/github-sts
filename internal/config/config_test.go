@@ -128,8 +128,8 @@ metrics:
 	if app.AppID != 12345 {
 		t.Errorf("app_id = %d, want 12345", app.AppID)
 	}
-	if len(app.Instances) != 1 || app.Instances[0].ParsedKey == nil {
-		t.Error("Instances[0].ParsedKey is nil")
+	if len(app.Instances) != 1 || app.Instances[0].PEMSigner == nil {
+		t.Error("Instances[0].PEMSigner is nil")
 	}
 
 	if len(cfg.OIDC.AllowedIssuers) != 1 {
@@ -1174,15 +1174,6 @@ func TestServerClientAuthEnabled(t *testing.T) {
 	}
 }
 
-func TestParsePrivateKeys_InvalidPEM(t *testing.T) {
-	cfg := defaults()
-	cfg.Apps["test"] = AppConfig{Instances: []AppInstanceConfig{{AppID: 1, PrivateKey: "not-a-pem"}}}
-	err := cfg.parsePrivateKeys()
-	if err == nil || !contains(err.Error(), "invalid PEM") {
-		t.Errorf("expected PEM error, got: %v", err)
-	}
-}
-
 func TestValidate_PolicyResolution_DefaultsToOrgFirst(t *testing.T) {
 	cfg := validDefaults()
 	app := cfg.Apps["test"]
@@ -1289,8 +1280,8 @@ oidc:
 	if inst.Name != "12345" {
 		t.Errorf("Instances[0].Name = %q, want %q (defaults to app_id)", inst.Name, "12345")
 	}
-	if inst.ParsedKey == nil {
-		t.Error("Instances[0].ParsedKey is nil")
+	if inst.PEMSigner == nil {
+		t.Error("Instances[0].PEMSigner is nil")
 	}
 	if app.Rotation.Strategy != "round_robin" {
 		t.Errorf("Rotation.Strategy = %q, want round_robin", app.Rotation.Strategy)
@@ -1336,8 +1327,8 @@ oidc:
 	if app.Instances[1].Name != "checkout-2" || app.Instances[1].AppID != 222222 {
 		t.Errorf("Instances[1] = %+v", app.Instances[1])
 	}
-	if app.Instances[0].ParsedKey == nil || app.Instances[1].ParsedKey == nil {
-		t.Error("expected both instances to have a ParsedKey")
+	if app.Instances[0].PEMSigner == nil || app.Instances[1].PEMSigner == nil {
+		t.Error("expected both instances to have a PEMSigner")
 	}
 	if app.Rotation.MaxAttempts != 2 {
 		t.Errorf("Rotation.MaxAttempts = %d, want 2 (explicit)", app.Rotation.MaxAttempts)

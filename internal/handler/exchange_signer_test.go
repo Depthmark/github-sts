@@ -35,7 +35,10 @@ func TestExchange_KeyThatCannotSignIsAnUpstreamError(t *testing.T) {
 	}))
 	defer ghSrv.Close()
 
-	credential := github.NewAppCredentialSource("checkout", "checkout-1", 1, vaultRefusal{})
+	credential, err := github.NewAppCredentialSource("checkout", "checkout-1", 1, vaultRefusal{}, ghSrv.URL)
+	if err != nil {
+		t.Fatalf("NewAppCredentialSource: %v", err)
+	}
 	pool := github.NewAppPool("checkout",
 		[]github.PoolMember{{Instance: "checkout-1", Provider: github.NewAppTokenProvider(credential, ghSrv.URL, nil)}},
 		"round_robin", 0, 1, nil,

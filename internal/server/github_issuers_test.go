@@ -111,7 +111,7 @@ func newDeclaredIssuerServer(t *testing.T, allowed []string, declared []config.G
 	if err != nil {
 		t.Fatalf("generate RSA key: %v", err)
 	}
-	instance := []config.AppInstanceConfig{{AppID: 1, ParsedKey: key}}
+	instance := []config.AppInstanceConfig{{AppID: 1, PEMSigner: pemSignerOf(t, key)}}
 	cfg := &config.Settings{
 		Server: config.ServerConfig{Host: "127.0.0.1", Port: 8080, ShutdownTimeout: time.Second},
 		Apps: map[string]config.AppConfig{
