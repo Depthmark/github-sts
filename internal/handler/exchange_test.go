@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +26,7 @@ import (
 	"github.com/depthmark/github-sts/internal/github"
 	"github.com/depthmark/github-sts/internal/oidc"
 	"github.com/depthmark/github-sts/internal/policy"
-	"github.com/depthmark/github-sts/internal/signer"
+	"github.com/depthmark/go-ghkit"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -1098,10 +1100,15 @@ func TestExchange_TwoInstancePool_FailsOverAndAttributesInstance(t *testing.T) {
 		if err != nil {
 			t.Fatalf("generating RSA key: %v", err)
 		}
-		return github.PoolMember{
-			Instance: instance,
-			Provider: github.NewAppTokenProvider(github.NewAppCredentialSource("checkout", instance, 1, signer.NewLocal(key)), apiURL, nil),
+		signer, err := ghkit.NewPEMSigner(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+		if err != nil {
+			t.Fatalf("NewPEMSigner: %v", err)
 		}
+		credential, err := github.NewAppCredentialSource("checkout", instance, 1, signer, apiURL)
+		if err != nil {
+			t.Fatalf("NewAppCredentialSource: %v", err)
+		}
+		return github.PoolMember{Instance: instance, Provider: github.NewAppTokenProvider(credential, apiURL, nil)}
 	}
 	// Ring index 1 (the first candidate a fresh pool's cursor lands on) is
 	// checkout-1, so this exercises a real failover to checkout-2 whenever

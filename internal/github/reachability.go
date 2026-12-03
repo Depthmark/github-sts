@@ -114,16 +114,6 @@ func (p *ReachabilityProber) probeInstance(ctx context.Context, pi PoolInstanceC
 	appName, instance, cfg := pi.LogicalApp, pi.Instance, pi.AppConfig
 	start := time.Now()
 
-	// The probe reuses the instance's cached App JWT. A key that cannot sign
-	// leaves the instance unable to serve, so it is reported as unreachable.
-	appJWT, _, err := cfg.Credential.appJWT(ctx)
-	if err != nil {
-		p.setReachable(appName, instance, false)
-		metrics.GitHubReachabilityFailuresTotal.WithLabelValues(appName, instance, "jwt_error").Inc()
-		slog.Error("reachability probe: JWT signing failed", "app", appName, "instance", instance, "error", err)
-		return
-	}
-
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -132,10 +122,18 @@ func (p *ReachabilityProber) probeInstance(ctx context.Context, pi PoolInstanceC
 	if err != nil {
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+appJWT)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
-	resp, err := p.httpClient.Do(req)
+	// The probe reuses the instance's cached App JWT. A key that cannot sign
+	// leaves the instance unable to serve, so it is reported as unreachable;
+	// nothing was sent, so no duration is observed.
+	resp, err := cfg.Credential.Client(p.httpClient).Do(req)
+	if credErr := appCredentialFailure(err); credErr != nil {
+		p.setReachable(appName, instance, false)
+		metrics.GitHubReachabilityFailuresTotal.WithLabelValues(appName, instance, "jwt_error").Inc()
+		slog.Error("reachability probe: JWT signing failed", "app", appName, "instance", instance, "error", credErr)
+		return
+	}
 	duration := time.Since(start).Seconds()
 	metrics.GitHubReachabilityCheckDuration.WithLabelValues(appName, instance).Observe(duration)
 

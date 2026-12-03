@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -15,8 +17,8 @@ import (
 	"time"
 
 	"github.com/depthmark/github-sts/internal/config"
-	"github.com/depthmark/github-sts/internal/signer"
-	"github.com/depthmark/github-sts/internal/signer/azure"
+	"github.com/depthmark/go-ghkit"
+	"github.com/depthmark/go-ghkit/azure"
 )
 
 const (
@@ -67,6 +69,21 @@ func newTestRSAKey(t *testing.T) *rsa.PrivateKey {
 	return key
 }
 
+// testAPIURL is the API base URL openAppCredentials pins each credential to;
+// opening and priming a credential sends nothing to it.
+const testAPIURL = "https://api.github.com"
+
+// pemSignerOf returns the PEM signer of key, as Load builds it from the
+// .pem file GitHub generates.
+func pemSignerOf(t *testing.T, key *rsa.PrivateKey) *ghkit.PEMSigner {
+	t.Helper()
+	s, err := ghkit.NewPEMSigner(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	if err != nil {
+		t.Fatalf("NewPEMSigner: %v", err)
+	}
+	return s
+}
+
 type failingKey struct{ err error }
 
 func (k failingKey) SignRS256(context.Context, []byte) ([]byte, error) { return nil, k.err }
@@ -76,14 +93,14 @@ func (k failingKey) SignRS256(context.Context, []byte) ([]byte, error) { return 
 // directly: a second successful newServer in this binary would register the
 // Prometheus collectors twice.
 func TestOpenAppCredentials_VaultKeyHoldsNoPrivateKey(t *testing.T) {
-	vaultKey := signer.NewLocal(newTestRSAKey(t)) // stands in for the vault
+	vaultKey := pemSignerOf(t, newTestRSAKey(t)) // stands in for the vault
 	var opened []config.AppInstanceConfig
-	openKey := func(inst config.AppInstanceConfig) (signer.Key, error) {
+	openKey := func(inst config.AppInstanceConfig) (ghkit.Signer, error) {
 		opened = append(opened, inst)
 		return vaultKey, nil
 	}
 
-	credentials, err := openAppCredentials(vaultInstanceSettings(), discardLogger(), openKey)
+	credentials, err := openAppCredentials(vaultInstanceSettings(), discardLogger(), openKey, testAPIURL)
 	if err != nil {
 		t.Fatalf("openAppCredentials: %v", err)
 	}
@@ -91,7 +108,7 @@ func TestOpenAppCredentials_VaultKeyHoldsNoPrivateKey(t *testing.T) {
 	if len(opened) != 1 || opened[0].Signer.KeyID != testVaultKeyID {
 		t.Fatalf("opened %+v, want the one vault key", opened)
 	}
-	if opened[0].ParsedKey != nil {
+	if opened[0].PEMSigner != nil {
 		t.Fatal("a vault-backed instance reached the opener with a private key")
 	}
 	credential := credentials[appInstance{app: "checkout", instance: "checkout-1"}]
@@ -108,14 +125,14 @@ func TestNewServer_RefusesToStart(t *testing.T) {
 	}{
 		{
 			name: "the key cannot sign",
-			openKey: func(config.AppInstanceConfig) (signer.Key, error) {
+			openKey: func(config.AppInstanceConfig) (ghkit.Signer, error) {
 				return failingKey{err: errors.New("HTTP 403 Forbidden")}, nil
 			},
 			want: []string{`app "checkout" instance "checkout-1"`, `signer.key_id "` + testVaultKeyID + `" cannot sign`, "HTTP 403 Forbidden"},
 		},
 		{
 			name: "the key cannot be opened",
-			openKey: func(config.AppInstanceConfig) (signer.Key, error) {
+			openKey: func(config.AppInstanceConfig) (ghkit.Signer, error) {
 				return nil, errors.New("signer: key_id is invalid")
 			},
 			want: []string{`app "checkout" instance "checkout-1"`, "signer: key_id is invalid"},
@@ -137,12 +154,13 @@ func TestNewServer_RefusesToStart(t *testing.T) {
 }
 
 func TestKeyOpener_OpensAPrivateKeyInProcess(t *testing.T) {
-	key, err := newKeyOpener(nil)(config.AppInstanceConfig{AppID: 1, ParsedKey: newTestRSAKey(t)})
+	pemSigner := pemSignerOf(t, newTestRSAKey(t))
+	key, err := newKeyOpener(nil)(config.AppInstanceConfig{AppID: 1, PEMSigner: pemSigner})
 	if err != nil {
 		t.Fatalf("opening a PEM-backed instance: %v", err)
 	}
-	if _, ok := key.(*signer.Local); !ok {
-		t.Fatalf("key = %T, want *signer.Local", key)
+	if key != ghkit.Signer(pemSigner) {
+		t.Fatalf("key = %T, want the PEM signer Load built", key)
 	}
 }
 

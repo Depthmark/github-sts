@@ -44,7 +44,8 @@ type AppTokenProvider struct {
 	appID             int64
 	credential        *AppCredentialSource
 	apiURL            string
-	httpClient        *http.Client
+	httpClient        *http.Client                   // requests that carry an installation token
+	appClient         *http.Client                   // requests as the App, whose transport adds the App JWT
 	installationCache map[string]*cachedInstallation // org → entry
 	targetCache       map[string]*cachedTarget       // canonical owner/repository → entry
 	mu                sync.RWMutex
@@ -69,6 +70,7 @@ func NewAppTokenProvider(credential *AppCredentialSource, apiURL string, httpCli
 		credential:        credential,
 		apiURL:            apiURL,
 		httpClient:        httpClient,
+		appClient:         credential.Client(httpClient),
 		installationCache: make(map[string]*cachedInstallation),
 		targetCache:       make(map[string]*cachedTarget),
 	}
@@ -144,20 +146,6 @@ func isRepositoryAccessRefusal(body []byte) bool {
 	return strings.Contains(strings.ToLower(refusal.Message), "not accessible to the parent installation")
 }
 
-// GenerateAppJWT returns a short-lived JWT for authenticating as the GitHub
-// App. The signed token is cached for 9 minutes (valid for 10) by the
-// instance's AppCredentialSource, which the background pollers share.
-func (p *AppTokenProvider) GenerateAppJWT(ctx context.Context) (token string, err error) {
-	ctx, span := ststracing.Tracer().Start(ctx, "github.app_jwt.get",
-		trace.WithAttributes(ststracing.CacheAttributes(p.appName, p.instance, "app_jwt", "")...),
-	)
-	defer func() { endGitHubSpan(span, err) }()
-
-	token, cacheResult, err := p.credential.appJWT(ctx)
-	span.SetAttributes(ststracing.AttrCacheResult.String(cacheResult))
-	return token, err
-}
-
 // GetInstallationID resolves the GitHub App installation ID for the given scope.
 // Only org-level resolution is supported (no repo-level fallback).
 // Concurrent requests for the same org are deduplicated via singleflight.
@@ -209,21 +197,19 @@ func (p *AppTokenProvider) GetInstallationID(ctx context.Context, scope string) 
 // failover). This is unlike GetInstallationToken's 422, which reflects a
 // requested-permissions problem no amount of retrying can fix.
 func (p *AppTokenProvider) fetchInstallationID(ctx context.Context, org string) (int64, error) {
-	appJWT, err := p.GenerateAppJWT(ctx)
-	if err != nil {
-		return 0, &TokenMintError{Retryable: true, Err: fmt.Errorf("generating app JWT: %w", err)}
-	}
-
 	url := fmt.Sprintf("%s/orgs/%s/installation", p.apiURL, org)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, &TokenMintError{Retryable: true, Err: err}
 	}
-	req.Header.Set("Authorization", "Bearer "+appJWT)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
-	resp, err := p.httpClient.Do(req)
+	resp, err := p.appClient.Do(req)
 	if err != nil {
+		// A key that could not sign sent nothing to GitHub: no API call to count.
+		if credErr := appCredentialFailure(err); credErr != nil {
+			return 0, &TokenMintError{Retryable: true, Err: fmt.Errorf("generating app JWT: %w", credErr)}
+		}
 		metrics.GitHubAPICalls.WithLabelValues(p.appName, p.instance, "get_installation", "error").Inc()
 		return 0, &TokenMintError{Retryable: true, Err: fmt.Errorf("resolving installation for org %q: %w", org, err)}
 	}
@@ -521,11 +507,6 @@ func (p *AppTokenProvider) getInstallationToken(ctx context.Context, scope strin
 		return MintedToken{}, err
 	}
 
-	appJWT, err := p.GenerateAppJWT(ctx)
-	if err != nil {
-		return MintedToken{}, &TokenMintError{Retryable: true, Err: fmt.Errorf("generating app JWT: %w", err)}
-	}
-
 	// Build request body with permissions and optional repository restriction.
 	body := make(map[string]any)
 	if permissions != nil {
@@ -548,12 +529,15 @@ func (p *AppTokenProvider) getInstallationToken(ctx context.Context, scope strin
 	if err != nil {
 		return MintedToken{}, &TokenMintError{Retryable: true, Err: err}
 	}
-	req.Header.Set("Authorization", "Bearer "+appJWT)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := p.httpClient.Do(req)
+	resp, err := p.appClient.Do(req)
 	if err != nil {
+		// A key that could not sign sent nothing to GitHub: no API call to count.
+		if credErr := appCredentialFailure(err); credErr != nil {
+			return MintedToken{}, &TokenMintError{Retryable: true, Err: fmt.Errorf("generating app JWT: %w", credErr)}
+		}
 		metrics.GitHubAPICalls.WithLabelValues(p.appName, p.instance, "create_token", "error").Inc()
 		return MintedToken{}, &TokenMintError{Retryable: true, Err: fmt.Errorf("creating installation token: %w", err)}
 	}

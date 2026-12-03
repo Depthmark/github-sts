@@ -6,8 +6,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/depthmark/github-sts/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestClassifyNetError_Timeout(t *testing.T) {
@@ -66,7 +70,7 @@ func TestReachabilityProber_ProbeInstance_UpdatesStateAndMetrics(t *testing.T) {
 	// API base URL), so simulating two different outcomes needs two
 	// probers rather than one prober with mixed instances.
 	up := NewReachabilityProber(
-		[]PoolInstanceConfig{{LogicalApp: "checkout", Instance: "checkout-1", AppConfig: AppConfig{Credential: newTestCredential(t, "checkout", "checkout-1", 1, key)}}},
+		[]PoolInstanceConfig{{LogicalApp: "checkout", Instance: "checkout-1", AppConfig: AppConfig{Credential: newTestCredential(t, upSrv.URL, "checkout", "checkout-1", 1, testSigner(t, key))}}},
 		upSrv.URL, time.Hour,
 	)
 	up.probeAll(context.Background())
@@ -75,7 +79,7 @@ func TestReachabilityProber_ProbeInstance_UpdatesStateAndMetrics(t *testing.T) {
 	}
 
 	down := NewReachabilityProber(
-		[]PoolInstanceConfig{{LogicalApp: "checkout", Instance: "checkout-2", AppConfig: AppConfig{Credential: newTestCredential(t, "checkout", "checkout-2", 2, key)}}},
+		[]PoolInstanceConfig{{LogicalApp: "checkout", Instance: "checkout-2", AppConfig: AppConfig{Credential: newTestCredential(t, downSrv.URL, "checkout", "checkout-2", 2, testSigner(t, key))}}},
 		downSrv.URL, time.Hour,
 	)
 	down.probeAll(context.Background())
@@ -87,5 +91,37 @@ func TestReachabilityProber_ProbeInstance_UpdatesStateAndMetrics(t *testing.T) {
 	// and doesn't leak "unreachable" onto unrelated instances.
 	if !down.IsReachable("checkout", "checkout-3") {
 		t.Error("expected an unprobed instance to still default to true")
+	}
+}
+
+// TestReachabilityProber_KeyThatCannotSignIsAJWTError checks that an instance
+// whose key cannot sign is reported unreachable as a jwt_error, and that the
+// probe sends nothing to GitHub.
+func TestReachabilityProber_KeyThatCannotSignIsAJWTError(t *testing.T) {
+	var received atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		received.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	key := &countingKey{key: generateTestKey(t), err: errors.New("vault unreachable")}
+	pi := PoolInstanceConfig{LogicalApp: "checkout", Instance: "checkout-jwt", AppConfig: AppConfig{
+		Credential: newTestCredential(t, srv.URL, "checkout", "checkout-jwt", 1, key),
+	}}
+	failures := metrics.GitHubReachabilityFailuresTotal.WithLabelValues("checkout", "checkout-jwt", "jwt_error")
+	before := testutil.ToFloat64(failures)
+
+	prober := NewReachabilityProber([]PoolInstanceConfig{pi}, srv.URL, time.Hour)
+	prober.probeInstance(context.Background(), pi)
+
+	if prober.IsReachable("checkout", "checkout-jwt") {
+		t.Error("an instance whose key cannot sign was reported reachable")
+	}
+	if got := testutil.ToFloat64(failures) - before; got != 1 {
+		t.Errorf("jwt_error failures = %v, want 1", got)
+	}
+	if received.Load() != 0 {
+		t.Error("the probe reached GitHub without an App JWT")
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +15,8 @@ import (
 	"time"
 
 	"github.com/depthmark/github-sts/internal/metrics"
-	"github.com/depthmark/github-sts/internal/signer"
+	"github.com/depthmark/go-ghkit"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -26,22 +29,73 @@ func generateTestKey(t *testing.T) *rsa.PrivateKey {
 	return key
 }
 
-// newTestCredential returns a credential source that signs with key in
-// process, as a PEM-configured instance does.
-func newTestCredential(t *testing.T, appName, instance string, appID int64, key *rsa.PrivateKey) *AppCredentialSource {
+// testSigner returns the go-ghkit signer of key, encoded as the PEM GitHub
+// generates, as a PEM-configured instance signs.
+func testSigner(t *testing.T, key *rsa.PrivateKey) ghkit.Signer {
 	t.Helper()
-	return NewAppCredentialSource(appName, instance, appID, signer.NewLocal(key))
+	s, err := ghkit.NewPEMSigner(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	if err != nil {
+		t.Fatalf("NewPEMSigner: %v", err)
+	}
+	return s
 }
 
-func TestAppTokenProvider_GenerateAppJWT(t *testing.T) {
-	key := generateTestKey(t)
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, key), "https://api.github.com", nil)
-	jwt, err := p.GenerateAppJWT(context.Background())
+// newTestCredential returns a credential source for apiURL that signs with
+// signer.
+func newTestCredential(t *testing.T, apiURL, appName, instance string, appID int64, signer ghkit.Signer) *AppCredentialSource {
+	t.Helper()
+	src, err := NewAppCredentialSource(appName, instance, appID, signer, apiURL)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("NewAppCredentialSource: %v", err)
 	}
-	if jwt == "" {
-		t.Fatal("expected non-empty JWT")
+	return src
+}
+
+// newTestProvider returns a provider for apiURL whose credential signs with
+// key in process, as a PEM-configured instance does.
+func newTestProvider(t *testing.T, appName, instance string, appID int64, key *rsa.PrivateKey, apiURL string, httpClient *http.Client) *AppTokenProvider {
+	t.Helper()
+	return NewAppTokenProvider(newTestCredential(t, apiURL, appName, instance, appID, testSigner(t, key)), apiURL, httpClient)
+}
+
+// TestAppTokenProvider_AppRequestsCarryTheAppJWT checks that a request as
+// the App carries a JWT the App's key signed, and that the provider's own
+// client, which installation-token requests use, adds nothing.
+func TestAppTokenProvider_AppRequestsCarryTheAppJWT(t *testing.T) {
+	key := generateTestKey(t)
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	p := newTestProvider(t, "test-app", "test-instance", 12345, key, srv.URL, nil)
+
+	for _, client := range []*http.Client{p.appClient, p.httpClient} {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/app", nil)
+		if err != nil {
+			t.Fatalf("building the request: %v", err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("GET /app: %v", err)
+		}
+		_ = resp.Body.Close()
+	}
+
+	if len(seen) != 2 || seen[1] != "" {
+		t.Fatalf("Authorization headers = %q, want the App JWT, then none", seen)
+	}
+	token, ok := strings.CutPrefix(seen[0], "Bearer ")
+	if !ok {
+		t.Fatalf("Authorization = %q, want a bearer credential", seen[0])
+	}
+	parsed, err := jwt.Parse(token, func(*jwt.Token) (any, error) { return &key.PublicKey, nil }, jwt.WithValidMethods([]string{"RS256"}))
+	if err != nil {
+		t.Fatalf("the App JWT does not verify against the App's key: %v", err)
+	}
+	if iss, _ := parsed.Claims.GetIssuer(); iss != "12345" {
+		t.Errorf("iss = %q, want 12345", iss)
 	}
 }
 
@@ -61,7 +115,7 @@ func TestAppTokenProvider_GetInstallationID_OrgOnly(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, key), srv.URL, nil)
+	p := newTestProvider(t, "test-app", "test-instance", 12345, key, srv.URL, nil)
 
 	// Repo-level scope should still use org endpoint.
 	id, err := p.GetInstallationID(context.Background(), "myorg/myrepo")
@@ -84,7 +138,7 @@ func TestAppTokenProvider_GetInstallationID_Caching(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, key), srv.URL, nil)
+	p := newTestProvider(t, "test-app", "test-instance", 12345, key, srv.URL, nil)
 
 	_, _ = p.GetInstallationID(context.Background(), "myorg")
 	_, _ = p.GetInstallationID(context.Background(), "myorg")
@@ -122,7 +176,7 @@ func TestAppTokenProvider_GetInstallationToken_WithPermissions(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, key), srv.URL, nil)
+	p := newTestProvider(t, "test-app", "test-instance", 12345, key, srv.URL, nil)
 
 	token, err := p.GetInstallationToken(context.Background(), "myorg",
 		map[string]string{"contents": "read"}, nil, "test")
@@ -161,7 +215,7 @@ func TestAppTokenProvider_GetInstallationToken_RepoRestriction(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, key), srv.URL, nil)
+	p := newTestProvider(t, "test-app", "test-instance", 12345, key, srv.URL, nil)
 
 	token, err := p.GetInstallationToken(context.Background(), "myorg/myrepo",
 		map[string]string{"contents": "read"}, nil, "test")
@@ -174,7 +228,7 @@ func TestAppTokenProvider_GetInstallationToken_RepoRestriction(t *testing.T) {
 }
 
 func TestAppTokenProvider_GetInstallationToken_RejectsEmptyRepositoryList(t *testing.T) {
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-app", 12345, generateTestKey(t)), "https://api.invalid", nil)
+	p := newTestProvider(t, "test-app", "test-app", 12345, generateTestKey(t), "https://api.invalid", nil)
 
 	_, err := p.GetInstallationToken(context.Background(), "myorg", map[string]string{"contents": "read"}, []string{}, "test")
 	if err == nil || !strings.Contains(err.Error(), "empty repository list") {
@@ -373,7 +427,7 @@ func TestAppTokenProvider_GetInstallationToken_422CapturesDiff(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, key), srv.URL, nil)
+	p := newTestProvider(t, "test-app", "test-instance", 12345, key, srv.URL, nil)
 
 	_, err := p.GetInstallationToken(context.Background(), "myorg/myrepo",
 		map[string]string{"administration": "write", "contents": "write"}, nil, "test")
@@ -458,7 +512,7 @@ func TestAppTokenProvider_GetInstallationToken_RepositoryNotAccessible(t *testin
 			}))
 			defer srv.Close()
 
-			p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, generateTestKey(t)), srv.URL, nil)
+			p := newTestProvider(t, "test-app", "test-instance", 12345, generateTestKey(t), srv.URL, nil)
 			_, err := p.GetInstallationToken(context.Background(), "myorg/newrepo", map[string]string{"contents": "read"}, nil, "test")
 
 			var mintErr *TokenMintError
@@ -579,7 +633,7 @@ func TestGetInstallationToken_RetryabilityClassification(t *testing.T) {
 			}
 
 			key := generateTestKey(t)
-			p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, key), apiURL, nil)
+			p := newTestProvider(t, "test-app", "test-instance", 12345, key, apiURL, nil)
 			_, err := p.GetInstallationToken(context.Background(), "myorg/myrepo", map[string]string{"contents": "read"}, nil, "test")
 			if err == nil {
 				t.Fatal("expected an error")
@@ -634,7 +688,7 @@ func TestAppTokenProvider_GetInstallationToken_RateLimitCarriesRetryAfter(t *tes
 	srv := newMockGitHubServer(42, statusHandler(http.StatusForbidden, map[string]string{"Retry-After": "45"}))
 	defer srv.Close()
 
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, generateTestKey(t)), srv.URL, nil)
+	p := newTestProvider(t, "test-app", "test-instance", 12345, generateTestKey(t), srv.URL, nil)
 	_, err := p.GetInstallationToken(context.Background(), "myorg/myrepo", map[string]string{"contents": "read"}, nil, "test")
 	var mintErr *TokenMintError
 	if !errors.As(err, &mintErr) {
@@ -652,7 +706,7 @@ func TestFetchInstallationID_RateLimitIsNotAnAuthFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, generateTestKey(t)), srv.URL, nil)
+	p := newTestProvider(t, "test-app", "test-instance", 12345, generateTestKey(t), srv.URL, nil)
 	_, err := p.GetInstallationID(context.Background(), "myorg")
 	var mintErr *TokenMintError
 	if !errors.As(err, &mintErr) {
@@ -690,7 +744,7 @@ func TestFetchInstallationID_FailuresAreRetryable(t *testing.T) {
 			defer srv.Close()
 
 			key := generateTestKey(t)
-			p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, key), srv.URL, nil)
+			p := newTestProvider(t, "test-app", "test-instance", 12345, key, srv.URL, nil)
 			_, err := p.GetInstallationID(context.Background(), "myorg")
 			if err == nil {
 				t.Fatal("expected an error")
@@ -711,7 +765,7 @@ func TestFetchInstallationID_TransportErrorIsRetryable(t *testing.T) {
 	srv.Close() // already closed — every request is a transport error
 
 	key := generateTestKey(t)
-	p := NewAppTokenProvider(newTestCredential(t, "test-app", "test-instance", 12345, key), srv.URL, nil)
+	p := newTestProvider(t, "test-app", "test-instance", 12345, key, srv.URL, nil)
 	_, err := p.GetInstallationID(context.Background(), "myorg")
 	if err == nil {
 		t.Fatal("expected an error")

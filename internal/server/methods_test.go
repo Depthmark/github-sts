@@ -110,7 +110,7 @@ func newRoutingTestHandler(t *testing.T) http.Handler {
 	cfg := &config.Settings{
 		Server: config.ServerConfig{Host: "127.0.0.1", Port: 8080, ShutdownTimeout: time.Second},
 		Apps: map[string]config.AppConfig{
-			"test": {Instances: []config.AppInstanceConfig{{AppID: 1, ParsedKey: key}}},
+			"test": {Instances: []config.AppInstanceConfig{{AppID: 1, PEMSigner: pemSignerOf(t, key)}}},
 		},
 		OIDC:              config.OIDCConfig{AllowedIssuers: []string{"https://issuer.example.com"}},
 		JTI:               config.JTIConfig{Backend: "memory", TTL: time.Minute},

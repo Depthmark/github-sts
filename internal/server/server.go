@@ -31,9 +31,9 @@ import (
 	"github.com/depthmark/github-sts/internal/oidc"
 	"github.com/depthmark/github-sts/internal/policy"
 	"github.com/depthmark/github-sts/internal/ratelimit"
-	"github.com/depthmark/github-sts/internal/signer"
-	"github.com/depthmark/github-sts/internal/signer/azure"
 	"github.com/depthmark/github-sts/internal/tracing"
+	"github.com/depthmark/go-ghkit"
+	"github.com/depthmark/go-ghkit/azure"
 
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -154,7 +154,7 @@ func newServer(cfg *config.Settings, slogger *slog.Logger, openKey keyOpener) (*
 	// both background pollers, so a vault-held key is asked for one signature
 	// per cache period whoever needs the JWT. Each source proves it can sign
 	// before the server takes traffic.
-	credentials, err := openAppCredentials(cfg, slogger, openKey)
+	credentials, err := openAppCredentials(cfg, slogger, openKey, apiURL)
 	if err != nil {
 		return nil, err
 	}
@@ -428,30 +428,41 @@ type appInstance struct {
 // means the two have drifted apart.
 var errNoCloud = errors.New("names no cloud github-sts can sign in")
 
-// keyOpener returns the signer.Key for one App instance. New uses
+// keyOpener returns the ghkit.Signer for one App instance. New uses
 // newKeyOpener; tests substitute their own so that no test reaches a cloud.
-type keyOpener func(inst config.AppInstanceConfig) (signer.Key, error)
+type keyOpener func(inst config.AppInstanceConfig) (ghkit.Signer, error)
 
-// newKeyOpener opens an in-process key from the parsed PEM, and a vault key
-// through one provider per cloud, signing as the cloud identity the signer
-// names. The provider is built on first use, so a broker with no vault key
-// never builds an Azure credential. Load has already checked that every
-// signer names a defined identity.
+// newKeyOpener returns the PEM signer Load built, and opens a vault key
+// through one go-ghkit provider per cloud, signing as the cloud identity the
+// signer names: the keys of one identity share its credential. The provider
+// is built on first use, so a broker with no vault key never builds an Azure
+// credential. Load has already checked that every signer names a defined
+// identity.
 func newKeyOpener(identities map[string]config.CloudIdentityConfig) keyOpener {
 	var azureProvider *azure.Provider
-	return func(inst config.AppInstanceConfig) (signer.Key, error) {
+	return func(inst config.AppInstanceConfig) (ghkit.Signer, error) {
 		if !inst.Signer.IsSet() {
-			return signer.NewLocal(inst.ParsedKey), nil
+			return inst.PEMSigner, nil
 		}
 		identity := identities[inst.Signer.CloudIdentity]
 		switch identity.Provider() {
-		case signer.ProviderAzure:
+		case config.ProviderAzure:
 			if azureProvider == nil {
-				p, err := azure.NewProvider()
+				// The token file is the one Azure variable github-sts reads
+				// (ADR github-sts/0020); go-ghkit/azure reads none.
+				tokenFile := strings.TrimSpace(os.Getenv(azure.FederatedTokenFileEnv))
+				if tokenFile == "" {
+					return nil, fmt.Errorf("signer: %s must hold the path of a service account token projected for audience api://AzureADTokenExchange: the github-sts chart sets it, and so does the Azure workload identity webhook",
+						azure.FederatedTokenFileEnv)
+				}
+				p, err := azure.NewProvider(tokenFile)
 				if err != nil {
 					return nil, fmt.Errorf("signer: %w", err)
 				}
 				azureProvider = p
+			}
+			if _, err := azure.ParseKeyID(inst.Signer.KeyID); err != nil {
+				return nil, fmt.Errorf("signer.key_id: %w", err)
 			}
 			key, err := azureProvider.Key(inst.Signer.KeyID, identity.Azure.ClientID, identity.Azure.TenantID)
 			if err != nil {
@@ -469,7 +480,7 @@ func newKeyOpener(identities map[string]config.CloudIdentityConfig) keyOpener {
 // role, an unreachable vault, an identity that does not trust the pod's
 // token) stops the server here, before it takes traffic, rather than failing
 // every exchange later (configuration/2).
-func openAppCredentials(cfg *config.Settings, slogger *slog.Logger, openKey keyOpener) (map[appInstance]*github.AppCredentialSource, error) {
+func openAppCredentials(cfg *config.Settings, slogger *slog.Logger, openKey keyOpener, apiURL string) (map[appInstance]*github.AppCredentialSource, error) {
 	credentials := make(map[appInstance]*github.AppCredentialSource)
 	for name, app := range cfg.Apps {
 		for _, inst := range app.Instances {
@@ -477,7 +488,10 @@ func openAppCredentials(cfg *config.Settings, slogger *slog.Logger, openKey keyO
 			if err != nil {
 				return nil, fmt.Errorf("app %q instance %q: %w", name, inst.Name, err)
 			}
-			credential := github.NewAppCredentialSource(name, inst.Name, inst.AppID, key)
+			credential, err := github.NewAppCredentialSource(name, inst.Name, inst.AppID, key, apiURL)
+			if err != nil {
+				return nil, err
+			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), startupSignTimeout)
 			err = credential.Prime(ctx)
