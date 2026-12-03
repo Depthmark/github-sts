@@ -84,11 +84,7 @@ func Init(ctx context.Context, cfg Config, slogger *slog.Logger) (ShutdownFunc, 
 	// down here discards denials, which are the spans worth keeping.
 	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))
 
-	provider := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter),
-		sdktrace.WithResource(res),
-		sdktrace.WithSampler(sampler),
-	)
+	provider := newProvider(exporter, res, sampler)
 	otel.SetTracerProvider(provider)
 
 	if slogger != nil {
@@ -101,6 +97,17 @@ func Init(ctx context.Context, cfg Config, slogger *slog.Logger) (ShutdownFunc, 
 	}
 
 	return provider.Shutdown, nil
+}
+
+// newProvider builds the provider Init installs, with BoundRequestValues on
+// it so no exported span carries a request value over 256 bytes.
+func newProvider(exporter sdktrace.SpanExporter, res *resource.Resource, sampler sdktrace.Sampler) *sdktrace.TracerProvider {
+	return sdktrace.NewTracerProvider(
+		sdktrace.WithSpanProcessor(BoundRequestValues()),
+		sdktrace.WithBatcher(exporter),
+		sdktrace.WithResource(res),
+		sdktrace.WithSampler(sampler),
+	)
 }
 
 // newExporter builds the OTLP exporter for the configured protocol.

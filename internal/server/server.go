@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/depthmark/github-sts/internal/audit"
 	"github.com/depthmark/github-sts/internal/bundle"
@@ -49,6 +50,36 @@ const traceIDKey = handler.TraceIDKey
 // github.AppCredentialSource; this only keeps a stuck key from holding the
 // whole startup.
 const startupSignTimeout = 15 * time.Second
+
+const (
+	// maxHeaderBytes bounds the request line and headers the server reads
+	// before any handler runs. Go's default is 1 MB, and the method and the
+	// path sit in that line: one 200 KB method took /metrics from 11 KB to
+	// 2.6 MB. Go reads up to 4 KB past it before answering 431.
+	maxHeaderBytes = 64 << 10
+
+	// maxLoggedRequestValueBytes bounds the method and the path in an access
+	// log line. A caller chooses both, with or without a token; 256 bytes
+	// keeps every route of this service whole.
+	maxLoggedRequestValueBytes = 256
+
+	// truncatedMark ends a logged value that was cut, so a reader knows the
+	// request held more than the line shows.
+	truncatedMark = "[truncated]"
+
+	// otherMethod stands for every method otelhttp does not know, in the
+	// method metric label and, as "HTTP", in the span name.
+	otherMethod = "_OTHER"
+)
+
+// knownMethods are the methods otelhttp records as http.request.method. A
+// metric label or a span name takes one of these or otherMethod, so a caller
+// cannot add a series or a span name by inventing a method.
+var knownMethods = map[string]struct{}{
+	http.MethodConnect: {}, http.MethodDelete: {}, http.MethodGet: {},
+	http.MethodHead: {}, http.MethodOptions: {}, http.MethodPatch: {},
+	http.MethodPost: {}, http.MethodPut: {}, http.MethodTrace: {},
+}
 
 // Server is the main HTTP server orchestrator.
 type Server struct {
@@ -412,6 +443,7 @@ func newServer(cfg *config.Settings, slogger *slog.Logger, openKey keyOpener) (*
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    maxHeaderBytes,
 	}
 
 	return s, nil
@@ -867,7 +899,7 @@ func tracingMiddleware(next http.Handler) http.Handler {
 			return !isHealthPath(r.URL.Path)
 		}),
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-			return r.Method + " " + routePattern(r)
+			return spanName(r)
 		}),
 		// Native Prometheus middleware already records HTTP metrics.
 		otelhttp.WithMeterProvider(metricnoop.NewMeterProvider()),
@@ -931,8 +963,8 @@ func accessLogMiddleware(next http.Handler, slogger *slog.Logger, suppressHealth
 		}
 
 		slogger.Log(r.Context(), level, "access",
-			"method", r.Method,
-			"path", r.URL.Path,
+			"method", truncateLogged(r.Method),
+			"path", truncateLogged(r.URL.Path),
 			"status", sw.status,
 			"duration_ms", duration,
 			"trace_id", traceID,
@@ -950,11 +982,12 @@ func metricsMiddleware(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		next.ServeHTTP(sw, r)
 
+		method := methodLabel(r.Method)
 		path := routePattern(r)
 		status := strconv.Itoa(sw.status)
 
-		metrics.RequestCount.WithLabelValues(r.Method, path, status).Inc()
-		metrics.RequestLatency.WithLabelValues(r.Method, path).Observe(time.Since(start).Seconds())
+		metrics.RequestCount.WithLabelValues(method, path, status).Inc()
+		metrics.RequestLatency.WithLabelValues(method, path).Observe(time.Since(start).Seconds())
 	})
 }
 
@@ -1034,6 +1067,39 @@ func isHealthPath(path string) bool {
 		return true
 	}
 	return false
+}
+
+// methodLabel returns the method for the method metric label: the method
+// itself when otelhttp knows it, otherMethod for any other.
+func methodLabel(method string) string {
+	if _, ok := knownMethods[method]; ok {
+		return method
+	}
+	return otherMethod
+}
+
+// spanName names the server span after the method and the route pattern.
+// The semantic conventions write "HTTP" for a method otelhttp does not know.
+func spanName(r *http.Request) string {
+	method := methodLabel(r.Method)
+	if method == otherMethod {
+		method = "HTTP"
+	}
+	return method + " " + routePattern(r)
+}
+
+// truncateLogged cuts a caller-chosen value to maxLoggedRequestValueBytes,
+// mark included. It backs off to a rune boundary so the cut never leaves half
+// a character in the line.
+func truncateLogged(s string) string {
+	if len(s) <= maxLoggedRequestValueBytes {
+		return s
+	}
+	n := maxLoggedRequestValueBytes - len(truncatedMark)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + truncatedMark
 }
 
 // routePattern returns a stable route pattern for metrics labels.

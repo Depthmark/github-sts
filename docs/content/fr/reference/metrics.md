@@ -50,13 +50,15 @@ curl --cacert /chemin/vers/github-sts-ca.crt -o /dev/null -s -w '%{http_code}\n'
 
 Lorsque le paramètre est vide, le point de terminaison reste sans authentification. HTTPS protège le jeton Bearer en transit, mais n'authentifie pas le collecteur. Le mTLS natif peut authentifier les clients pour l'ensemble du serveur, y compris `/health` et `/ready`. Un proxy inverse ou un maillage de services peut fournir d'autres méthodes d'authentification en dehors de github-sts.
 
-## Métriques HTTP
+## Métriques HTTP {#http-metrics}
 
 | Métrique | Type | Description |
 |---|---|---|
 | `githubsts_http_requests_total` | Counter | Requêtes HTTP par méthode, chemin, statut |
-| `githubsts_http_request_duration_seconds` | Histogram | Latence des requêtes HTTP |
+| `githubsts_http_request_duration_seconds` | Histogram | Latence des requêtes HTTP par méthode, chemin |
 | `githubsts_http_requests_in_flight` | Gauge | Requêtes concurrentes |
+
+L'étiquette `method` prend l'une de dix valeurs : `CONNECT`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, `PUT`, `TRACE`, ou `_OTHER` pour toute autre méthode. Un appelant ne peut pas ajouter de série en inventant une méthode, avec ou sans jeton, donc la taille de `/metrics` reste bornée.
 
 ## Métriques d'échange de jeton
 

@@ -49,14 +49,16 @@ curl --cacert /path/to/github-sts-ca.crt -o /dev/null -s -w '%{http_code}\n' \
 
 When the setting is empty, the endpoint remains unauthenticated. HTTPS protects the Bearer token in transit but does not authenticate the scraper. Native mTLS can authenticate clients for the entire server, including `/health` and `/ready`. A reverse proxy or service mesh can provide other authentication methods outside github-sts.
 
-## HTTP metrics
+## HTTP metrics {#http-metrics}
 
 | Metric | Type | Description |
 |---|---|---|
 | `githubsts_http_requests_total` | Counter | HTTP requests by method, path, status |
 | `githubsts_oidc_immutable_subject_claims_required` | Gauge | `1` when immutable GitHub.com subjects are required; `0` when the visible legacy opt-out is active. Describes the default issuer: an issuer in `oidc.github_issuers` always requires them, whatever this value. |
-| `githubsts_http_request_duration_seconds` | Histogram | HTTP request latency |
+| `githubsts_http_request_duration_seconds` | Histogram | HTTP request latency by method, path |
 | `githubsts_http_requests_in_flight` | Gauge | Concurrent requests |
+
+The `method` label takes one of ten values: `CONNECT`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, `PUT`, `TRACE`, or `_OTHER` for any other method. A caller cannot add a series by inventing a method, with or without a token, so the size of `/metrics` stays bounded.
 
 ## Token exchange metrics
 
