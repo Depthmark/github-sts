@@ -8,7 +8,7 @@
 # runner. GOARCH below cross-compiles the target binary, which avoids running
 # the whole toolchain under QEMU emulation on the non-native platform.
 # ─────────────────────────────────────────────────────────────────────────────
-FROM --platform=$BUILDPLATFORM cgr.dev/chainguard/go:latest@sha256:0a7699f811a5f730a1cbaf14affbf6c13894119e8976910dcf7b861516430e62 AS builder
+FROM --platform=$BUILDPLATFORM cgr.dev/chainguard/go:latest@sha256:75b3567ebeeb6617e3827576a828fd3026cbf998152977fe74f9777efa4e55ff AS builder
 
 WORKDIR /build
 
