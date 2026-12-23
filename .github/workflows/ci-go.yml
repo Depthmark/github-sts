@@ -2,17 +2,10 @@
 name: CI (Go)
 
 on:
+  # No path filter: these checks are required on main, and a required check that
+  # never starts blocks the pull request.
   pull_request:
     branches: [main]
-    paths:
-      - '**.go'
-      - 'go.mod'
-      - 'go.sum'
-      - 'Dockerfile'
-      - '.dockerignore'
-      - 'Makefile'
-      - 'policies/**'
-      - '.github/workflows/ci-go.yml'
   push:
     branches: [main]
     paths:
@@ -35,12 +28,12 @@ permissions: {}
 jobs:
   go:
     name: Go
-    uses: Depthmark/reusable-workflows/.github/workflows/ci-go.yml@61f1732e8db412727a89f351d2da8be03301ef13 # v1.4.0
+    uses: Depthmark/reusable-workflows/.github/workflows/ci-go.yml@9e48100b350978920f74c2bc287ed77691d15da5 # v1.4.2
     permissions:
       contents: read
 
   docker:
     name: Docker
-    uses: Depthmark/reusable-workflows/.github/workflows/ci-docker.yml@61f1732e8db412727a89f351d2da8be03301ef13 # v1.4.0
+    uses: Depthmark/reusable-workflows/.github/workflows/ci-docker.yml@9e48100b350978920f74c2bc287ed77691d15da5 # v1.4.2
     permissions:
       contents: read
