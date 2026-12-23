@@ -76,13 +76,16 @@ curl -H "Authorization: Bearer $OIDC_TOKEN" \
   "identity": "ci",
   "permissions": {
     "contents": "read",
+    "metadata": "read",
     "pull_requests": "write"
   }
 }
 ```
 
-Le jeton `ghs_…` est un jeton d'installation GitHub App standard, limité exactement aux dépôts et
-permissions déclarés par la politique. `expires_in` indique le nombre de secondes qu'il lui reste,
+Le jeton `ghs_…` est un jeton d'installation GitHub App standard, limité à l'identifiant du dépôt
+cible résolu et aux permissions qu'accorde la politique, plus le `metadata: read` que GitHub ajoute
+à chaque jeton d'installation. [Comment un jeton est limité]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}})
+montre comment l'App, la politique et la requête le restreignent chacune. `expires_in` indique le nombre de secondes qu'il lui reste,
 ce qui permet à un job de longue durée de le renouveler à temps au lieu de supposer une durée de
 vie. Voir [la référence API]({{< relref "/reference/api" >}}) pour les cas où le champ est absent.
 Pour un wrapper prêt à l'emploi autour de cet échange dans

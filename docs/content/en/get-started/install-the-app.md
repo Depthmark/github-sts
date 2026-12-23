@@ -17,6 +17,11 @@ App's blast radius equal to what's actually in use, independent of anything a tr
 Choosing **All repositories** means every future repo in the org is automatically in scope. Avoid
 this unless that is genuinely the intent.
 
+Either way, each token github-sts returns covers only the one repository its request names
+([How a token is scoped]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}})). The
+installation decides which repositories a token can ever cover, and which ones a leaked App private
+key reaches.
+
 ## Multiple environments, multiple installations
 
 If staging and production workloads should never be able to redeem each other's tokens, use

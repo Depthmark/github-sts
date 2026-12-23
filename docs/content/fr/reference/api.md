@@ -37,7 +37,7 @@ curl -X POST -H "Authorization: Bearer $OIDC_TOKEN" \
 
 ### Demander moins de privilèges {#requesting-less-privilege}
 
-La politique de confiance est un plafond, pas une attribution figée. Un appelant peut demander un sous-ensemble des permissions de la politique, ou un niveau inférieur à celui qu'elle autorise, et recevoir un jeton limité à cela exactement. Une même politique peut ainsi servir une tâche en lecture seule et une tâche qui écrit, sans imposer ni une seconde politique ni un jeton surprivilégié.
+La politique de confiance est un plafond, pas une attribution figée. Un appelant peut demander un sous-ensemble des permissions de la politique, ou un niveau inférieur à celui qu'elle autorise, et recevoir un jeton limité à cela exactement. Une même politique peut ainsi servir une tâche en lecture seule et une tâche qui écrit, sans imposer ni une seconde politique ni un jeton surprivilégié. Les permissions propres de la GitHub App plafonnent à leur tour la politique, et chaque jeton couvre le seul dépôt indiqué dans `scope` : voir [Comment un jeton est limité]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}}).
 
 ```bash
 # la politique accorde contents:write et issues:write.
@@ -325,6 +325,8 @@ err = client.RevokeToken(ctx, token, "https://api.github.com")
 ```
 
 `NewAppTokenProvider(appID int64, pemData []byte, owner, apiURL string, opts ...Option)` renvoie `(*AppTokenProvider, error)` ; sa méthode `Token(ctx context.Context) (string, error)` émet un jeton. `STSTokenProvider` est une simple structure avec une méthode `Token(ctx)` (il n'y a pas de constructeur). `client.DefaultSATokenPath` vaut `/var/run/secrets/tokens/github-sts-token`.
+
+> **Le mode App direct n'est pas limité.** `NewAppTokenProvider` appelle GitHub avec la clé privée de l'App et sans politique de confiance : son jeton porte donc toutes les permissions que détient l'installation, sur tous les dépôts où l'App est installée. Utilisez `STSTokenProvider` pour un jeton limité à un seul dépôt et aux permissions de la politique de confiance.
 
 Quand github-sts refuse l'échange, `STSTokenProvider.Token` renvoie une `*client.ExchangeError`. Basez votre logique sur son `Code` et transmettez son `TraceID` à un opérateur, qui trouve la raison complète dans le journal du serveur. Elle ne contient que ce que la [réponse d'erreur](#error-responses) contient déjà, et n'expose donc rien de plus à l'appelant.
 

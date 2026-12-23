@@ -61,7 +61,7 @@ translationKey: home
     <div class="gg-feature">
       <div class="gg-feature__tag gg-feature__tag--security">Least-privilege</div>
       <div class="gg-feature__title">Policy-based Scoping</div>
-      <div class="gg-feature__desc">YAML trust policies define exact permissions per workload identity.</div>
+      <div class="gg-feature__desc">Each token covers one repository and at most the permissions its trust policy allows.</div>
     </div>
     <div class="gg-feature">
       <div class="gg-feature__tag gg-feature__tag--suite">Multi-app</div>

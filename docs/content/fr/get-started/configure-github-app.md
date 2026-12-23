@@ -30,9 +30,11 @@ Un ensemble de départ courant :
 | Metadata | Lecture seule | Requis par GitHub pour toutes les Apps |
 
 > **C'est un plafond, pas une politique.** Ce que vous accordez ici borne le maximum que n'importe
-> quelle politique de confiance peut émettre. Une politique ne peut pas demander une permission que
-> l'App elle-même n'a pas. Commencez restreint et ajoutez des permissions quand une charge de
-> travail réelle en a besoin, pas par anticipation.
+> quelle politique de confiance peut émettre. Si une politique accorde une permission que l'App ne
+> détient pas, GitHub refuse le jeton : l'appelant reçoit `502 upstream_error`, et la ligne de
+> journal au `trace_id` nomme la permission manquante. Commencez restreint et ajoutez des
+> permissions quand une charge de travail réelle en a besoin, pas par anticipation. Voir
+> [Comment un jeton est limité]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}}).
 
 ## 3. Générer une clé privée
 

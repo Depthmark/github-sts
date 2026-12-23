@@ -24,7 +24,7 @@ For `app=my-app` and `identity=ci`, the path resolves to `.github/sts/my-app/ci.
 | `github.target` | `{owner_id, repository_id}` | **Required for GitHub.com and for an issuer in `oidc.github_issuers`.** Exact immutable target repository for the minted token. |
 | `permissions` | `map[string]string` | GitHub App permissions. A **ceiling**, not a fixed grant: a caller may request a subset, or a lower level, and receive a token limited to that. The accepted level depends on the permission: most take `read` or `write`, four also take `admin`, and a few are read-only or write-only. |
 
-> **`permissions` is a ceiling.** It is the most a matching workload may ever obtain, not what every token carries. A caller that omits the field gets exactly this set; one that asks for less gets less. Requesting a permission the policy does not name, or a level above what it names, is rejected before any token is minted. Write policies for the widest legitimate use of an identity and let each caller narrow to what its job needs -- see [Requesting less privilege]({{< relref "/reference/api#requesting-less-privilege" >}}).
+> **`permissions` is a ceiling.** It is the most a matching workload may ever obtain, not what every token carries. A caller that omits the field gets exactly this set; one that asks for less gets less. Requesting a permission the policy does not name, or a level above what it names, is rejected before any token is minted. Write policies for the widest legitimate use of an identity and let each caller narrow to what its job needs -- see [Requesting less privilege]({{< relref "/reference/api#requesting-less-privilege" >}}). The GitHub App's own permissions cap the policy in turn, and every token covers one repository: see [How a token is scoped]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}}).
 
 > **`audience` is mandatory.** Every policy must declare the OIDC audience it trusts. The same value must be passed to `core.getIDToken(<audience>)` in the workflow that requests the token. A missing `audience:` is rejected at policy parse time; it would otherwise accept tokens minted for any other relying party that shares the issuer (cross-RP token reuse).
 
@@ -173,11 +173,11 @@ permissions:
 
 Required mode also needs a corresponding enterprise data entry. See [Enterprise Rego bundles]({{< relref "/reference/configuration#enterprise-rego-bundles" >}}) for the full `cross_org_exceptions` shape and admission rules.
 
-## Organization-level scope
+## Organization-level scope {#organization-level-scope}
 
-Organization-level requests (`scope=org`) are currently rejected. Use an exact repository scope (`scope=org/repo`); the broker resolves the current canonical name to immutable owner/repository IDs and mints with `repository_ids`.
+Every token covers exactly one repository today. A request names an exact repository scope (`scope=org/repo`): the broker resolves its current canonical name to immutable owner and repository IDs, and mints with `repository_ids` holding that one ID. An organization-level request (`scope=org`) is rejected with `400 bad_request` before any GitHub call.
 
-This fail-closed restriction remains until typed immutable repository sets and explicit organization-wide grants are covered by mandatory enterprise policy. `org_policy_repo` may still centralize policy files for repository-scoped requests; it does not enable organization-wide tokens.
+Organization-wide grants may come later, and only once typed immutable repository sets and explicit organization-wide grants are covered by mandatory enterprise policy. `org_policy_repo` may still centralize policy files for repository-scoped requests; it does not enable organization-wide tokens.
 
 ### Policy resolution
 

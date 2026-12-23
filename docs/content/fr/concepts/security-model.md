@@ -16,11 +16,50 @@ github-sts ne stocke jamais de jetons OIDC, de PAT GitHub ni de crédentiels à 
 
 ### 2. Privilège minimal
 
-Chaque échange de jeton est médié par une **politique de confiance** qui déclare exactement les autorisations que reçoit la charge de travail demandeuse. Il n'y a pas de repli par défaut qui accorderait un accès étendu ; si aucune politique ne correspond, l'échange est rejeté.
+Chaque échange de jeton est médié par une **politique de confiance** qui fixe le maximum que peut recevoir la charge de travail demandeuse. Si aucune politique ne correspond, l'échange est rejeté : aucun repli n'accorde un accès étendu.
 
 La politique est un plafond plutôt qu'une attribution figée. Un appelant peut en demander un sous-ensemble, ou un niveau inférieur, et recevoir un jeton limité à cela exactement ([Demander moins de privilèges]({{< relref "/reference/api#requesting-less-privilege" >}})). Comme cette restriction ne peut que réduire les privilèges, elle ne nécessite aucune activation : une requête nommant une permission que la politique n'accorde pas, ou un niveau supérieur à celui qu'elle accorde, est rejetée avec un `400` avant qu'aucun jeton ne soit émis. Une même politique peut ainsi servir une tâche en lecture seule et une tâche qui écrit, sans imposer de choix entre une seconde politique et un jeton surprivilégié.
 
 Cette restriction est appliquée par GitHub, et pas seulement demandée. Le broker lit l'objet `permissions` que GitHub renvoie lors de la création du jeton et le compare à ce qui a été demandé. Une attribution plus large que la requête incrémente `githubsts_github_token_permission_divergence_total{direction="above_requested"}` et journalise un avertissement : un jeton qui dépasse silencieusement sa requête devient visible au lieu d'être supposé impossible.
+
+#### Comment un jeton est limité {#how-a-token-is-scoped}
+
+Chaque jeton que renvoie github-sts couvre un seul dépôt et au plus les permissions qu'accorde sa politique de confiance, quelle que soit l'étendue des permissions et de l'installation de la GitHub App. Prenons une App enregistrée avec `contents: write` et `actions: write`, installée sur tous les dépôts de `myorg`, et cette politique dans `myorg/myrepo/.github/sts/default/ci.sts.yaml` :
+
+```yaml
+issuer: https://token.actions.githubusercontent.com
+claim_pattern:
+  ref: refs/heads/main
+audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
+permissions:
+  contents: read
+```
+
+| Requête d'un workflow `main` de `myorg/myrepo` | Résultat |
+|---|---|
+| `scope=myorg/myrepo` | Un jeton avec `contents: read` et `metadata: read` sur `myorg/myrepo` seulement. Il n'a aucune permission `actions` et n'atteint aucun autre dépôt. |
+| `scope=myorg/myrepo` avec `permissions: {"contents": "read"}` | Le même jeton |
+| `scope=myorg/myrepo` avec `permissions: {"actions": "write"}` | `400 bad_request` : l'App détient `actions: write`, mais la politique ne l'accorde pas |
+| `scope=myorg/otherrepo` | Décidé par la politique de `myorg/otherrepo`, pas par celle-ci. Une copie de cette politique dans ce dépôt est refusée avec `403 policy_denied`, car son `github.target` fixe l'identifiant de dépôt de `myrepo`. |
+| `scope=myorg` | `400 bad_request` : les portées d'organisation sont rejetées |
+
+Quatre limites produisent ce jeton, et chacune ne peut que réduire ce que la précédente autorise :
+
+1. **La GitHub App.** Ses permissions, telles qu'acceptées sur l'installation, et les dépôts sur lesquels elle est installée. GitHub refuse tout jeton qui les dépasse : l'appelant reçoit `502 upstream_error`, et la ligne de journal au `trace_id` nomme la permission ou le dépôt manquant.
+2. **La politique de confiance.** Ses `permissions` sont le maximum qu'une charge de travail correspondante peut obtenir. Quand aucune politique ne correspond à la charge de travail, l'échange est refusé avec `403` avant qu'un jeton ne soit émis pour l'appelant.
+3. **La requête de l'appelant.** Les `permissions` facultatives restreignent le jeton sous la politique, comme le décrit [Demander moins de privilèges]({{< relref "/reference/api#requesting-less-privilege" >}}). Une requête au-dessus de la politique est refusée avec `400 bad_request` avant qu'un jeton ne soit émis pour l'appelant.
+4. **Un seul dépôt.** Le paramètre `scope` nomme exactement un dépôt (`org/repo`). github-sts le résout en son identifiant de dépôt immuable et émet le jeton avec `repository_ids` ne contenant que cet identifiant : GitHub lie donc le jeton à ce dépôt, même quand l'App est installée sur tous les dépôts.
+
+Les portées d'organisation sont rejetées aujourd'hui. Des attributions à l'échelle de l'organisation pourront venir plus tard, et seulement derrière une politique d'entreprise obligatoire : voir [Portée d'organisation]({{< relref "/concepts/trust-policies#organization-level-scope" >}}).
+
+github-sts émet aussi des jetons pour ses propres lectures et ne les renvoie jamais : `metadata: read` sur le dépôt demandé pour résoudre son identifiant, `contents: read` sur le dépôt qui contient la politique et, tant que `metrics.rate_limit_poll_enabled` est actif (c'est le cas par défaut), `metadata: read` sur toute l'installation pour lire sa limite de débit.
 
 ### 3. Liaison d'audience
 
@@ -73,7 +112,7 @@ Les politiques de confiance font correspondre l'identité de la charge de travai
 | **Contrefaçon de jeton OIDC** | La validation JWKS vérifie la signature du jeton par rapport aux clés publiques de l'émetteur |
 | **Acceptation de jeton expiré** | L'expiration JWT (`exp`) et l'émission (`iat`) sont requises et validées ; `nbf` est vérifié lorsqu'il est présent |
 | **Usurpation d'émetteur** | Le `kid` doit correspondre à une clé du JWKS découvert ; l'hôte JWKS doit être l'hôte de l'émetteur ou figurer dans `trusted_jwks_hosts` |
-| **Élévation de privilèges** | Les politiques de confiance définissent des autorisations exactes par charge de travail ; pas de repli global |
+| **Élévation de privilèges** | Chaque jeton est plafonné par l'App, puis par la politique de confiance, puis par la requête, et couvre un seul dépôt ; sans politique correspondante, pas de jeton ([Comment un jeton est limité](#how-a-token-is-scoped)) |
 | **Exfiltration de secrets** | Aucun secret à longue durée stocké ; clés privées montées en lecture seule depuis des magasins de secrets, ou gardées dans un coffre de clés avec un signer pour que le processus ne les détienne jamais |
 | **Déni de service** | Limitation de débit par IP, tailles de corps de requête bornées et un cache JWKS plafonné à 100 entrées |
 

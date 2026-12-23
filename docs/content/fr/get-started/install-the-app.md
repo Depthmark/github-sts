@@ -19,6 +19,11 @@ indépendamment de ce que dit une politique de confiance.
 Choisir **All repositories** met automatiquement tout futur dépôt de l'organisation dans le
 périmètre. Évitez cela sauf si c'est réellement l'intention.
 
+Dans les deux cas, chaque jeton que renvoie github-sts ne couvre que le dépôt que nomme sa requête
+([Comment un jeton est limité]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}})).
+L'installation décide quels dépôts un jeton peut couvrir, et lesquels une clé privée d'App
+divulguée peut atteindre.
+
 ## Plusieurs environnements, plusieurs installations
 
 Si les charges de travail de staging et de production ne doivent jamais pouvoir échanger les

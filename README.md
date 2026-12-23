@@ -65,7 +65,7 @@ single job needs, and a standing target if leaked.
 ## What it does
 
 github-sts lets a workload with an OIDC identity (GitHub Actions, Azure, or any OIDC issuer)
-trade that identity for a GitHub installation token scoped to exactly the repositories and
+trade that identity for a GitHub installation token limited to one repository and at most the
 permissions a trust policy allows, valid for one hour. Nothing is stored between requests.
 
 ```mermaid
@@ -94,7 +94,7 @@ flowchart LR
 ```
 
 - **Zero-trust:** identity verified via OIDC JWT validation, no stored credentials
-- **Least-privilege:** YAML trust policies define exact permissions per workload identity
+- **Least-privilege:** each token covers one repository and at most the permissions its trust policy allows, even when the GitHub App can do more
 - **Enterprise policy:** signed, digest-pinned Rego bundles add organization-wide deny-wins guardrails
 - **Multi-app:** route different workloads through different GitHub Apps
 - **Replay-safe:** in-memory or Redis-backed JTI tracking

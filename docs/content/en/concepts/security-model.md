@@ -15,11 +15,50 @@ github-sts never stores OIDC tokens, GitHub PATs, or long-lived credentials. The
 
 ### 2. Least privilege
 
-Every token exchange is mediated by a **trust policy** that declares exactly what permissions the requesting workload receives. There is no default-deny fallback that grants broad access; if no policy matches, the exchange is rejected.
+Every token exchange is mediated by a **trust policy** that sets the most the requesting workload can receive. If no policy matches, the exchange is rejected: no fallback grants broad access.
 
 The policy is a ceiling rather than a fixed grant. A caller may request a subset of it, or a lower level, and receive a token limited to exactly that ([Requesting less privilege]({{< relref "/reference/api#requesting-less-privilege" >}})). Because narrowing can only reduce privilege, it needs no opt-in: a request naming a permission the policy does not grant, or a level above what it grants, is rejected with `400` before any token is minted. This lets one policy serve both a read-only job and a job that writes, instead of forcing a choice between a second policy and an over-privileged token.
 
 Narrowing is enforced by GitHub, not merely requested from it. The broker reads the `permissions` object GitHub returns when creating the token and compares it against what was asked for. A grant broader than the request increments `githubsts_github_token_permission_divergence_total{direction="above_requested"}` and logs a warning, so a token that silently exceeds its request is visible rather than assumed impossible.
+
+#### How a token is scoped {#how-a-token-is-scoped}
+
+Each token github-sts returns covers one repository and at most the permissions its trust policy grants, however widely the GitHub App is permitted and installed. Take an App registered with `contents: write` and `actions: write`, installed on every repository of `myorg`, and this policy in `myorg/myrepo/.github/sts/default/ci.sts.yaml`:
+
+```yaml
+issuer: https://token.actions.githubusercontent.com
+claim_pattern:
+  ref: refs/heads/main
+audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
+permissions:
+  contents: read
+```
+
+| Request from a `main` workflow of `myorg/myrepo` | Result |
+|---|---|
+| `scope=myorg/myrepo` | A token with `contents: read` and `metadata: read` on `myorg/myrepo` only. It has no `actions` permission and reaches no other repository. |
+| `scope=myorg/myrepo` with `permissions: {"contents": "read"}` | The same token |
+| `scope=myorg/myrepo` with `permissions: {"actions": "write"}` | `400 bad_request`: the App holds `actions: write`, but the policy does not grant it |
+| `scope=myorg/otherrepo` | Decided by the policy in `myorg/otherrepo`, not this one. A copy of this policy there is denied with `403 policy_denied`, because its `github.target` pins the repository ID of `myrepo`. |
+| `scope=myorg` | `400 bad_request`: organization scopes are rejected |
+
+Four limits produce that token, and each one can only reduce what the previous one allows:
+
+1. **The GitHub App.** Its permissions, as accepted on the installation, and the repositories it is installed on. GitHub refuses any token beyond them: the caller receives `502 upstream_error`, and the log line at `trace_id` names the missing permission or repository.
+2. **The trust policy.** Its `permissions` are the most a matching workload can obtain. When no policy matches the workload, the exchange is refused with `403` before a token is minted for the caller.
+3. **The caller's request.** The optional `permissions` narrow the token below the policy, as [Requesting less privilege]({{< relref "/reference/api#requesting-less-privilege" >}}) describes. A request above the policy is refused with `400 bad_request` before a token is minted for the caller.
+4. **One repository.** The `scope` names exactly one repository (`org/repo`). github-sts resolves it to its immutable repository ID and mints with `repository_ids` holding that ID alone, so GitHub binds the token to that repository even when the App is installed on all repositories.
+
+Organization scopes are rejected today. Organization-wide grants may come later, and only behind mandatory enterprise policy: see [Organization-level scope]({{< relref "/concepts/trust-policies#organization-level-scope" >}}).
+
+github-sts also mints tokens for its own reads and never returns them: `metadata: read` on the requested repository to resolve its ID, `contents: read` on the repository that holds the policy, and, while `metrics.rate_limit_poll_enabled` is on (the default), `metadata: read` across the installation to read its rate limit.
 
 ### 3. Audience binding
 
@@ -70,7 +109,7 @@ Trust policies match the workload identity through `subject` or `subject_pattern
 | **OIDC token forgery** | JWKS validation verifies token signature against the issuer's public keys |
 | **Expired token acceptance** | JWT expiry (`exp`) and issued-at (`iat`) are required and validated; `nbf` is checked when present |
 | **Issuer spoofing** | `kid` must match a key from the discovered JWKS; JWKS host must be the issuer host or in `trusted_jwks_hosts` |
-| **Privilege escalation** | Trust policies define exact permissions per workload; no blanket fallback |
+| **Privilege escalation** | Each token is capped by the App, then the trust policy, then the request, and covers one repository; no matching policy means no token ([How a token is scoped](#how-a-token-is-scoped)) |
 | **Secret exfiltration** | No long-lived secrets stored; private keys mounted read-only from secret stores, or kept in a key vault with a signer so that the process never holds them |
 | **Denial of service** | Per-IP rate limiting, bounded request body sizes, and a JWKS cache capped at 100 entries |
 
