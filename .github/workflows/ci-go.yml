@@ -38,5 +38,9 @@ jobs:
     uses: Depthmark/reusable-workflows/.github/workflows/ci-go.yml@61f1732e8db412727a89f351d2da8be03301ef13 # v1.4.0
     permissions:
       contents: read
-    with:
-      docker-build: true
+
+  docker:
+    name: Docker
+    uses: Depthmark/reusable-workflows/.github/workflows/ci-docker.yml@61f1732e8db412727a89f351d2da8be03301ef13 # v1.4.0
+    permissions:
+      contents: read
