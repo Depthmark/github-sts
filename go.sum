@@ -170,6 +170,8 @@ github.com/depthmark/go-ghkit v0.2.2 h1:gDeuWwa995wbqcJyWq76UTeigkANFPNCTrCv9IzZ
 github.com/depthmark/go-ghkit v0.2.2/go.mod h1:orLeRKhmBPlkAwBTK9F3ihrbWX5YkGy2/XhxFxhMqz8=
 github.com/depthmark/go-ghkit/azure v0.2.2 h1:mIbep73OOjmUhflG3mNNwreCJmZ08yoAzU1dwlfu4Co=
 github.com/depthmark/go-ghkit/azure v0.2.2/go.mod h1:VDNpBaY7TRFu2LLfwjesF8YTu2dugihtFr6t3XJ0N4o=
+github.com/depthmark/go-ghkit/vault v0.1.0 h1:SwAAe7MQYvXBtAeuU4dz9TReeMcjb+eHWzVifGJKszo=
+github.com/depthmark/go-ghkit/vault v0.1.0/go.mod h1:6kN63jEjzA3rXrUYmTgtHj3qH8XcAUe8Ug9/2EOahIM=
 github.com/dgraph-io/badger/v4 v4.9.6 h1:IQqMPVGLNCQr1b4Mu8lHkYm/xyqFRsyKaFEtyLi9CCQ=
 github.com/dgraph-io/badger/v4 v4.9.6/go.mod h1:Xa9dAupjbwAacupWFCpa6YEn9E1PjBXkfZYr2I/8aWg=
 github.com/dgraph-io/ristretto/v2 v2.2.0 h1:bkY3XzJcXoMuELV8F+vS8kzNgicwQFAaGINAEJdWGOM=

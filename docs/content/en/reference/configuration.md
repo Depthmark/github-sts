@@ -87,7 +87,7 @@ Rules:
 
 ## Keeping the App key in a key vault {#signer}
 
-Keep the App private key out of github-sts: name a key held in Azure Key Vault, or Managed HSM, instead of a PEM. github-sts sends the vault a SHA-256 digest and receives the signature of the App JWT, so the key never enters the process. Each key signs as a cloud identity that you define once under `cloud_identities` and name from its `signer`.
+Keep the App private key out of github-sts: name a key held in Azure Key Vault, in Managed HSM or in the Transit secrets engine of HashiCorp Vault, instead of a PEM. github-sts sends the vault a SHA-256 digest and receives the signature of the App JWT, so the key never enters the process. Each key signs as a cloud identity that you define once under `cloud_identities` and name from its `signer`.
 
 ```yaml
 cloud_identities:
@@ -119,11 +119,11 @@ Rules:
 - `private_key`, `private_key_path` and `signer` are mutually exclusive, and each instance needs exactly one of them. The same `signer` block goes on a flat app or on a pool instance.
 - A broker uses one kind of key source: every instance has a `signer`, or every instance has a PEM. A mix stops the broker at startup, and nothing falls back from one kind to the other.
 - `signer.cloud_identity` names an entry of `cloud_identities`, and that identity's cloud picks the provider. A name that is not defined, or an identity that no `signer` names, stops the broker at startup.
-- `key_id` is the key's identifier as Azure prints it, `https://<vault>.vault.azure.net/keys/<name>`, optionally followed by `/<version>`. Without a version, github-sts signs with the key's current version, so importing a new version into the vault rotates the key without a configuration change.
+- `key_id` is the key's identifier in that cloud. For Azure, it is the URL Azure prints, `https://<vault>.vault.azure.net/keys/<name>`, optionally followed by `/<version>`. For Vault, it is the Transit key's path, `<mount>/keys/<name>`. Without a version, github-sts signs with the key's current version, so importing a new version into the vault rotates the key without a configuration change.
 - github-sts signs a first App JWT at startup and refuses to start when a key cannot sign, so it reports a wrong identifier, a missing role, an unreachable vault, a vault outside its identity's tenant or an identity that does not trust the pod's token before it takes traffic.
 - After startup, github-sts asks the vault for one signature per App instance every 9 minutes, shared by exchanges and the background pollers. A vault outage stops exchanges once the cached App JWT expires; a pool fails over to an instance whose key still signs.
 
-**Cloud identities.** Each entry under `cloud_identities` is one user-assigned managed identity. `azure.client_id` and `azure.tenant_id` are both required, and both are GUIDs: the client ID and tenant ID the identity's Azure resource shows. Every key names its identity, so github-sts has no default identity and ignores `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`. A key's vault must be in its identity's `tenant_id`: Key Vault asks for a token in the vault's own tenant, and github-sts requests tokens only in the identity's, so a vault in another tenant stops the broker at startup with an error that says so. For a vault in another tenant, use an identity created in that tenant. `cloud_identities` is set in YAML only; a `signer` can also be set through [environment variables]({{< relref "/reference/environment-variables#github-app-settings" >}}).
+**Cloud identities.** Each entry under `cloud_identities` holds one block, `azure` or `vault`, never both. One broker can sign as identities of both. An `azure` entry is one user-assigned managed identity; for a `vault` entry, see [Signing in Vault Transit](#vault-transit). `azure.client_id` and `azure.tenant_id` are both required, and both are GUIDs: the client ID and tenant ID the identity's Azure resource shows. Every key names its identity, so github-sts has no default identity and ignores `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`. A key's vault must be in its identity's `tenant_id`: Key Vault asks for a token in the vault's own tenant, and github-sts requests tokens only in the identity's, so a vault in another tenant stops the broker at startup with an error that says so. For a vault in another tenant, use an identity created in that tenant. `cloud_identities` is set in YAML only; a `signer` can also be set through [environment variables]({{< relref "/reference/environment-variables#github-app-settings" >}}).
 
 **Authenticating to Azure.** github-sts authenticates by workload identity and nothing else, so no Azure secret exists: it exchanges the pod's projected Kubernetes service account token for each identity. It reads the token's path from `AZURE_FEDERATED_TOKEN_FILE` and refuses to start when that variable is unset. The github-sts Helm chart projects the token and sets the variable; the Azure workload identity webhook does the same for a pod labelled `azure.workload.identity/use: "true"`. For each identity, Azure needs:
 
@@ -131,7 +131,7 @@ Rules:
 2. The `sign` permission on its own keys and nothing else: a custom role holding only `Microsoft.KeyVault/vaults/keys/sign/action`, assigned on each key.
 3. A vault firewall that admits the address the broker calls from.
 
-Microsoft Entra ID must be able to read the cluster's issuer; a broker on a cluster that cannot publish it keeps PEMs. Separate identities split grants and audit logs per vault, but they do not isolate Apps inside one broker: the pod can sign as every identity that trusts its service account. To isolate Apps from each other, run separate brokers with separate service accounts.
+Microsoft Entra ID must be able to read the cluster's issuer; a broker on a cluster that cannot publish it signs in Vault or keeps PEMs. Separate identities split grants and audit logs per vault, but they do not isolate Apps inside one broker: the pod can sign as every identity that trusts its service account. To isolate Apps from each other, run separate brokers with separate service accounts.
 
 **Importing the key.** Import the PEM that GitHub generated into the vault once, then delete it. Limit the key's operations to `sign`, so that no role can use it for anything else:
 
@@ -140,6 +140,83 @@ az keyvault key import --vault-name vault-one --name checkout \
   --pem-file github-app.pem --ops sign
 rm github-app.pem
 ```
+
+### Signing in Vault Transit {#vault-transit}
+
+Sign App JWTs with a key in Vault's Transit secrets engine. github-sts logs in to Vault through the Kubernetes auth method, with the pod's service account token, then asks Transit for each signature. No Vault token is configured, and github-sts ignores `VAULT_ADDR`, `VAULT_TOKEN` and every other `VAULT_*` variable:
+
+```yaml
+cloud_identities:
+  transit-one:
+    vault:
+      address: https://vault.stsexample.com:8200
+      auth_mount: kubernetes
+      role: github-sts
+      token_file: /var/run/secrets/github-sts-vault/token
+
+apps:
+  checkout:
+    app_id: 111111
+    signer:
+      cloud_identity: transit-one
+      key_id: transit/keys/checkout
+```
+
+| Field | Required | What it sets |
+|---|---|---|
+| `address` | Yes | Vault's `https` URL: a host and an optional port. github-sts refuses `http`, which would send the service account token and the Vault token in clear |
+| `auth_mount` | Yes | The path the Kubernetes auth method is mounted at, without the `auth/` prefix |
+| `role` | Yes | The Kubernetes auth role that binds the broker's service account |
+| `token_file` | Yes | The path of a service account token projected for the audience the role expects. github-sts reads it again at each login, so it picks up a rotated token |
+| `ca_cert_file` | No | The path of a PEM file of certificate authorities, for a Vault behind a private one. When unset, github-sts trusts the system's roots |
+
+A missing field or an `http` address stops the broker at startup with an error that names the field. A login or a signature that Vault refuses stops it too, with an error that names the App, the key and the usual cause. Each key logs in on its own and keeps its Vault token until three quarters of the lease have passed.
+
+Set up Vault and the pod. The commands use the default mount paths, `transit` and `kubernetes`:
+
+1. Import the PEM that GitHub generated, once, as a key that no one can export, then delete it. Transit takes the key as base64 PKCS #8:
+
+   ```bash
+   openssl pkcs8 -topk8 -nocrypt -in github-app.pem -outform DER | base64 | tr -d '\n' > github-app.b64
+   vault transit import transit/keys/checkout @github-app.b64 \
+     type=rsa-2048 exportable=false allow_plaintext_backup=false
+   rm github-app.b64 github-app.pem
+   ```
+
+2. Allow `update` on that key's sign path and nothing else, so the broker can ask for signatures but cannot read, export or change the key:
+
+   ```bash
+   vault policy write github-sts-sign - <<'POLICY'
+   path "transit/sign/checkout" {
+     capabilities = ["update"]
+   }
+   POLICY
+   ```
+
+3. Bind the broker's service account to that policy. `audience` makes Vault refuse a token issued for anything else:
+
+   ```bash
+   vault write auth/kubernetes/role/github-sts \
+     bound_service_account_names=github-sts \
+     bound_service_account_namespaces=github-sts \
+     audience=vault \
+     token_policies=github-sts-sign \
+     token_no_default_policy=true \
+     token_ttl=1h
+   ```
+
+4. Project a token for that audience into the pod, mount the volume read-only at `/var/run/secrets/github-sts-vault`, and let the pod reach Vault through your network policy. The github-sts Helm chart refuses a `vault` entry up to version 0.1.3:
+
+   ```yaml
+   volumes:
+     - name: vault-token
+       projected:
+         sources:
+           - serviceAccountToken:
+               path: token
+               audience: vault
+               expirationSeconds: 3600
+   ```
 
 ## Native TLS and mTLS
 

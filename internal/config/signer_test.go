@@ -1,6 +1,9 @@
 package config
 
 import (
+	"maps"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -256,7 +259,7 @@ func TestLoad_SignerRejected(t *testing.T) {
 cloud_identities:
   vault-one: {}
 `,
-			want: []string{"cloud_identities.vault-one", "azure is required"},
+			want: []string{"cloud_identities.vault-one: one of azure or vault is required"},
 		},
 		{
 			name: "an unknown cloud",
@@ -442,6 +445,111 @@ cloud_identities:
 				}
 			}
 		})
+	}
+}
+
+// testVaultFields are the fields of a complete Vault identity, by YAML key.
+func testVaultFields() map[string]string {
+	return map[string]string{
+		"address":    "https://vault.example.com:8200",
+		"auth_mount": "kubernetes",
+		"role":       "github-sts",
+		"token_file": "/var/run/secrets/github-sts-vault/token",
+	}
+}
+
+// vaultYAML defines the cloud identity vault-one with a vault block that
+// holds fields, and signs the App default as it.
+func vaultYAML(fields map[string]string) string {
+	block := "\ncloud_identities:\n  vault-one:\n    vault:\n"
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		block += "      " + name + ": " + strconv.Quote(fields[name]) + "\n"
+	}
+	return signerYAML(`
+  default:
+    app_id: 1
+    signer:
+      cloud_identity: vault-one
+      key_id: transit/keys/github-app
+`, block)
+}
+
+// TestLoad_VaultIdentity checks that a Vault identity keeps its fields and
+// maps to the Vault provider, with and without a private certificate
+// authority.
+func TestLoad_VaultIdentity(t *testing.T) {
+	for _, caFile := range []string{"", "/etc/github-sts/vault-ca.pem"} {
+		t.Run("ca_cert_file "+strconv.Quote(caFile), func(t *testing.T) {
+			fields := testVaultFields()
+			if caFile != "" {
+				fields["ca_cert_file"] = caFile
+			}
+			cfg, err := Load(writeTestConfig(t, vaultYAML(fields)))
+			if err != nil {
+				t.Fatalf("Load() error: %v", err)
+			}
+			identity := cfg.CloudIdentities["vault-one"]
+			want := VaultIdentityConfig{
+				Address:    "https://vault.example.com:8200",
+				AuthMount:  "kubernetes",
+				Role:       "github-sts",
+				TokenFile:  "/var/run/secrets/github-sts-vault/token",
+				CACertFile: caFile,
+			}
+			if identity.Vault == nil || *identity.Vault != want {
+				t.Fatalf("cloud_identities.vault-one.vault = %+v, want %+v", identity.Vault, want)
+			}
+			if got := identity.Provider(); got != ProviderVault {
+				t.Errorf("Provider() = %q, want %q", got, ProviderVault)
+			}
+			inst := cfg.Apps["default"].Instances[0]
+			if inst.Signer.KeyID != "transit/keys/github-app" || inst.PEMSigner != nil {
+				t.Errorf("Signer = %+v, PEM signer %v; want the Transit key and no private key", inst.Signer, inst.PEMSigner != nil)
+			}
+		})
+	}
+}
+
+func TestLoad_VaultIdentityRejected(t *testing.T) {
+	tests := []struct {
+		name  string
+		field string
+		value string
+		want  string
+	}{
+		{name: "no address", field: "address", want: "cloud_identities.vault-one.vault.address is required"},
+		{name: "no auth mount", field: "auth_mount", want: "cloud_identities.vault-one.vault.auth_mount is required"},
+		{name: "no role", field: "role", want: "cloud_identities.vault-one.vault.role is required"},
+		{name: "no token file", field: "token_file", want: "cloud_identities.vault-one.vault.token_file is required"},
+		{name: "a blank role", field: "role", value: " ", want: "cloud_identities.vault-one.vault.role is required"},
+		{name: "plain http", field: "address", value: "http://vault.vault.svc.cluster.local:8200", want: `cloud_identities.vault-one.vault.address "http://vault.vault.svc.cluster.local:8200" must be an https URL`},
+		{name: "no scheme", field: "address", value: "vault.example.com:8200", want: "must be an https URL"},
+		{name: "no host", field: "address", value: "https://", want: "must be an https URL"},
+		{name: "a Vault token", field: "token", value: "hvs.example", want: "field token not found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fields := testVaultFields()
+			delete(fields, tt.field)
+			if tt.value != "" {
+				fields[tt.field] = tt.value
+			}
+			_, err := Load(writeTestConfig(t, vaultYAML(fields)))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Load() error: %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoad_CloudIdentityWithTwoClouds(t *testing.T) {
+	yaml := vaultYAML(testVaultFields()) + `    azure:
+      client_id: "` + testClientA + `"
+      tenant_id: "` + testTenantID + `"
+`
+	_, err := Load(writeTestConfig(t, yaml))
+	if want := "cloud_identities.vault-one: azure and vault are mutually exclusive"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Load() error: %v, want one containing %q", err, want)
 	}
 }
 

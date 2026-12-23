@@ -5,7 +5,7 @@ weight: 3
 translationKey: environment-variables
 ---
 
-All github-sts variables use the `GITHUBSTS_` prefix. Per-app variables follow `GITHUBSTS_APP_{NAME}_{FIELD}`. An App key held in Azure Key Vault also needs `AZURE_FEDERATED_TOKEN_FILE`, an Azure SDK variable (see [GitHub App settings](#github-app-settings)).
+All github-sts variables use the `GITHUBSTS_` prefix. Per-app variables follow `GITHUBSTS_APP_{NAME}_{FIELD}`. An App key held in Azure Key Vault also needs `AZURE_FEDERATED_TOKEN_FILE`, an Azure SDK variable (see [GitHub App settings](#github-app-settings)); one held in Vault Transit needs no variable.
 
 ## Server settings
 
@@ -33,7 +33,7 @@ All github-sts variables use the `GITHUBSTS_` prefix. Per-app variables follow `
 | `GITHUBSTS_APP_{NAME}_PRIVATE_KEY` | n/a | PEM string. Each instance needs exactly one key source: this, `_PRIVATE_KEY_PATH`, or `_SIGNER_CLOUD_IDENTITY` with `_SIGNER_KEY_ID` |
 | `GITHUBSTS_APP_{NAME}_PRIVATE_KEY_PATH` | n/a | Path to PEM file |
 | `GITHUBSTS_APP_{NAME}_SIGNER_CLOUD_IDENTITY` | n/a | Name of the `cloud_identities` entry that signs with the App key. The entry itself is set in YAML only (see [Configuration]({{< relref "/reference/configuration#signer" >}})) |
-| `GITHUBSTS_APP_{NAME}_SIGNER_KEY_ID` | n/a | The key's identifier in that identity's cloud, for Azure `https://<vault>.vault.azure.net/keys/<name>[/<version>]` |
+| `GITHUBSTS_APP_{NAME}_SIGNER_KEY_ID` | n/a | The key's identifier in that identity's cloud: for Azure `https://<vault>.vault.azure.net/keys/<name>[/<version>]`, for Vault `<mount>/keys/<name>` |
 | `GITHUBSTS_APP_{NAME}_ORG_POLICY_REPO` | n/a | Central policy repository for repository-scoped requests (e.g. `.github`) |
 | `GITHUBSTS_APP_{NAME}_POLICY_RESOLUTION` | `org_first` | Resolution mode: `org_first`, `repo_first` (deprecated), or `org_only` |
 | `GITHUBSTS_APP_{NAME}_ROTATION_STRATEGY` | `round_robin` | Pool selection strategy: `round_robin` or `rate_limit_aware` (see [Configuration]({{< relref "/reference/configuration#app-pools-multi-instance-rate-limit-rotation" >}})) |
@@ -52,6 +52,8 @@ Individual pool instances (`apps.<name>.instances[N]` in YAML) can also be set o
 | `GITHUBSTS_APP_{NAME}_INSTANCE_{N}_NAME` | `app_id` (stringified) | Metrics/audit label for pool instance `N` |
 
 With a key in Azure Key Vault, github-sts also requires `AZURE_FEDERATED_TOKEN_FILE`, the path of the projected service account token it exchanges for each identity, and refuses to start without it. The github-sts Helm chart sets it, and so does the Azure workload identity webhook. github-sts ignores `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_TOKEN_CREDENTIALS`: each identity's IDs are in `cloud_identities`. See [Configuration]({{< relref "/reference/configuration#signer" >}}).
+
+With a key in Vault Transit, github-sts reads everything from the `vault` block of the identity, including the path of the service account token it logs in with. It ignores `VAULT_ADDR`, `VAULT_TOKEN` and every other `VAULT_*` variable, so no Vault token belongs in its environment. See [Signing in Vault Transit]({{< relref "/reference/configuration#vault-transit" >}}).
 
 ## Policy & security settings
 
