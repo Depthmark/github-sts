@@ -36,7 +36,7 @@ curl -X POST -H "Authorization: Bearer $OIDC_TOKEN" \
 
 ### Requesting less privilege
 
-The trust policy is a ceiling, not a fixed grant. A caller may ask for a subset of the policy's permissions, or for a lower level than the policy allows, and receive a token limited to exactly that. This lets one policy serve a read-only job and a job that writes, instead of forcing either a second policy or an over-privileged token.
+The trust policy is a ceiling, not a fixed grant. A caller may ask for a subset of the policy's permissions, or for a lower level than the policy allows, and receive a token limited to exactly that. This lets one policy serve a read-only job and a job that writes, instead of forcing either a second policy or an over-privileged token. The GitHub App's own permissions cap the policy in turn, and every token covers the one repository in `scope`: see [How a token is scoped]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}}).
 
 ```bash
 # policy grants contents:write and issues:write.
@@ -345,6 +345,8 @@ err = client.RevokeToken(ctx, token, "https://api.github.com")
 ```
 
 `NewAppTokenProvider(appID int64, pemData []byte, owner, apiURL string, opts ...Option)` returns `(*AppTokenProvider, error)`; its `Token(ctx context.Context) (string, error)` method mints a token. `STSTokenProvider` is a plain struct with a `Token(ctx)` method (there is no constructor). `client.DefaultSATokenPath` is `/var/run/secrets/tokens/github-sts-token`.
+
+> **Direct App mode is not scoped.** `NewAppTokenProvider` calls GitHub with the App's private key and no trust policy, so its token carries every permission the installation holds, on every repository the App is installed on. Use `STSTokenProvider` for a token limited to one repository and the trust policy's permissions.
 
 When github-sts refuses the exchange, `STSTokenProvider.Token` returns a `*client.ExchangeError`. Branch on its `Code` and hand its `TraceID` to an operator, who finds the full reason in the server log. It carries only what the [error response](#error-responses) already holds, so it exposes nothing more to the caller.
 

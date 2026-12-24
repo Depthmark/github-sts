@@ -62,7 +62,7 @@ translationStatus: pending-review
     <div class="gg-feature">
       <div class="gg-feature__tag gg-feature__tag--security">Privilège minimal</div>
       <div class="gg-feature__title">Portée basée sur les politiques</div>
-      <div class="gg-feature__desc">Des politiques de confiance YAML définissent des autorisations exactes par identité de charge de travail.</div>
+      <div class="gg-feature__desc">Chaque jeton couvre un seul dépôt et au plus les permissions qu'autorise sa politique de confiance.</div>
     </div>
     <div class="gg-feature">
       <div class="gg-feature__tag gg-feature__tag--suite">Multi-app</div>

@@ -24,7 +24,7 @@ Pour `app=my-app` et `identity=ci`, le chemin se résout en `.github/sts/my-app/
 | `repositories` | `list[string]` | Présent dans le schéma mais non appliqué dans le flux d'échange. La portée de dépôt fixe le jeton au dépôt demandé ; les politiques d'organisation centralisées le fixent au seul dépôt dérivé du sujet OIDC. |
 | `permissions` | `map[string]string` | Autorisations de la GitHub App. Un **plafond**, pas une attribution figée : un appelant peut demander un sous-ensemble, ou un niveau inférieur, et recevoir un jeton limité à cela. Le niveau accepté dépend de la permission : la plupart acceptent `read` ou `write`, quatre acceptent aussi `admin`, et quelques-unes sont en lecture seule ou en écriture seule. |
 
-> **`permissions` est un plafond.** C'est le maximum qu'une charge de travail correspondante peut obtenir, pas ce que porte chaque jeton. Un appelant qui omet le champ reçoit exactement cet ensemble ; celui qui demande moins reçoit moins. Demander une permission que la politique ne nomme pas, ou un niveau supérieur à celui qu'elle nomme, est rejeté avant qu'aucun jeton ne soit émis. Rédigez les politiques pour l'usage légitime le plus large d'une identité et laissez chaque appelant restreindre à ce dont sa tâche a besoin -- voir [Demander moins de privilèges]({{< relref "/reference/api#requesting-less-privilege" >}}).
+> **`permissions` est un plafond.** C'est le maximum qu'une charge de travail correspondante peut obtenir, pas ce que porte chaque jeton. Un appelant qui omet le champ reçoit exactement cet ensemble ; celui qui demande moins reçoit moins. Demander une permission que la politique ne nomme pas, ou un niveau supérieur à celui qu'elle nomme, est rejeté avant qu'aucun jeton ne soit émis. Rédigez les politiques pour l'usage légitime le plus large d'une identité et laissez chaque appelant restreindre à ce dont sa tâche a besoin -- voir [Demander moins de privilèges]({{< relref "/reference/api#requesting-less-privilege" >}}). Les permissions propres de la GitHub App plafonnent à leur tour la politique, et chaque jeton couvre un seul dépôt : voir [Comment un jeton est limité]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}}).
 
 > **`audience` est obligatoire.** Chaque politique doit déclarer l'audience OIDC à laquelle elle fait confiance. La même valeur doit être transmise à `core.getIDToken(<audience>)` dans le workflow qui demande le jeton. Une `audience:` manquante est rejetée à l'analyse de la politique ; sinon, elle accepterait des jetons émis pour toute autre relying party partageant l'émetteur (réutilisation de jeton inter-RP).
 
@@ -97,32 +97,11 @@ Pour en savoir plus sur les revendications de jeton OIDC de GitHub, voir :
 - [About security hardening with OpenID Connect](https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/about-security-hardening-with-openid-connect)
 - [Immutable subject claims for GitHub Actions OIDC tokens](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/)
 
-## Portée d'organisation
+## Portée d'organisation {#organization-level-scope}
 
-En plus de la portée de dépôt (`scope=org/repo`), github-sts prend en charge la **portée d'organisation** (`scope=myorg`).
+Chaque jeton couvre aujourd'hui exactement un dépôt. Une requête nomme une portée de dépôt exacte (`scope=org/repo`) : le broker résout son nom canonique actuel en identifiants immuables du propriétaire et du dépôt, et émet le jeton avec `repository_ids` ne contenant que cet identifiant. Une requête au niveau de l'organisation (`scope=org`) est rejetée avec `400 bad_request` avant tout appel à GitHub.
 
-Configurez `org_policy_repo` pour indiquer où vivent les politiques d'organisation :
-
-```yaml
-apps:
-  default:
-    app_id: 123456
-    private_key_path: /etc/github-sts/keys/default.pem
-    org_policy_repo: .github
-```
-
-Exemple de politique d'organisation (placée dans `myorg/.github/.github/sts/default/org-ci.sts.yaml`) :
-
-```yaml
-issuer: https://token.actions.githubusercontent.com
-subject_pattern: "repo:myorg/.*"
-audience: https://sts.example.com
-permissions:
-  contents: read
-  pull_requests: write
-```
-
-> Une politique d'organisation centralisée fixe le jeton émis au seul dépôt dérivé de la revendication OIDC `sub` ; elle n'accorde pas un accès à l'échelle de l'organisation.
+Des attributions à l'échelle de l'organisation pourront venir plus tard, et seulement une fois que des ensembles typés de dépôts immuables et des attributions explicites à l'échelle de l'organisation seront couverts par une politique d'entreprise obligatoire. `org_policy_repo` peut toujours centraliser les fichiers de politique pour les requêtes à portée de dépôt ; il n'active pas de jetons à l'échelle de l'organisation.
 
 ### Résolution de politique {#policy-resolution}
 

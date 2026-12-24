@@ -28,8 +28,10 @@ A common starting set:
 | Metadata | Read-only | Required by GitHub for all Apps |
 
 > **This is your ceiling, not your policy.** Whatever you grant here bounds the maximum any trust
-> policy can ever issue. A policy cannot request a permission the App itself does not have. Start
-> narrow and add permissions when a real workload needs them, not speculatively.
+> policy can ever issue. If a policy grants a permission the App does not hold, GitHub refuses the
+> token: the caller receives `502 upstream_error`, and the log line at `trace_id` names the missing
+> permission. Start narrow and add permissions when a real workload needs them, not speculatively.
+> See [How a token is scoped]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}}).
 
 ## 3. Generate a private key
 

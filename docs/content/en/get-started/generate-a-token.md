@@ -83,13 +83,16 @@ curl -H "Authorization: Bearer $OIDC_TOKEN" \
   "identity": "ci",
   "permissions": {
     "contents": "read",
+    "metadata": "read",
     "pull_requests": "write"
   }
 }
 ```
 
-The `ghs_…` token is a standard GitHub App installation token, scoped to the resolved target
-repository ID and the permissions the policy declared. `expires_in` is how many seconds it has
+The `ghs_…` token is a standard GitHub App installation token, limited to the resolved target
+repository ID and the permissions the policy grants, plus the `metadata: read` GitHub adds to every
+installation token. [How a token is scoped]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}})
+shows how the App, the policy and the request each narrow it. `expires_in` is how many seconds it has
 left, so a long-running job can refresh on time instead of assuming a lifetime. See
 [the API reference]({{< relref "/reference/api" >}}) for when the field is absent.
 For a drop-in wrapper around this exchange in Actions, see
