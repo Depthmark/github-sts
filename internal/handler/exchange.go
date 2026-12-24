@@ -249,6 +249,10 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
 		return
 	}
+	if !policy.ValidIdentity(req.Identity) {
+		writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: `identity must not contain an empty, "." or ".." path segment`, Code: CodeBadRequest, TraceID: traceID})
+		return
+	}
 	if req.AppName != "" {
 		if err := validateField("app", req.AppName, 100); err != nil {
 			writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})

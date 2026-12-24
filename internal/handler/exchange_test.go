@@ -970,6 +970,67 @@ func TestExchange_InvalidScopeChars(t *testing.T) {
 	}
 }
 
+func TestExchange_IdentityPathSegments(t *testing.T) {
+	tests := []struct {
+		identity string
+		refused  bool
+	}{
+		{"..", true},
+		{".", true},
+		{"/ci", true},
+		{"ci/", true},
+		{"team//ci", true},
+		{"team/./ci", true},
+		{"team/../ci", true},
+		{"../../../../../../attacker/evil/contents/p", true},
+		{"%2e%2e/ci", true},
+		{"ci", false},
+		{"release-1.2", false},
+		{"a..b", false},
+		{"team/ci", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.identity, func(t *testing.T) {
+			app := &mockExchangeApp{}
+			loader := &mockPolicyLoader{pol: validExchangePolicy("2001", "2002")}
+			h := authorizedExchangeHandler(app, loader, &recordingAuditLogger{})
+			validatorCalls := 0
+			validate := h.validator
+			h.validator = func(ctx context.Context, token string, issuers []string) (oidc.Claims, error) {
+				validatorCalls++
+				return validate(ctx, token, issuers)
+			}
+
+			req := authorizedExchangeRequest()
+			query := req.URL.Query()
+			query.Set("identity", tt.identity)
+			req.URL.RawQuery = query.Encode()
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+
+			want := 1
+			if tt.refused {
+				want = 0
+				assertErrorCode(t, w, http.StatusBadRequest, CodeBadRequest)
+			} else if w.Code != http.StatusOK || loader.last.Identity != tt.identity {
+				t.Errorf("status = %d, identity loaded = %q; want 200 and %q", w.Code, loader.last.Identity, tt.identity)
+			}
+			calls := map[string]int{
+				"validator":      validatorCalls,
+				"JTI Reserve":    h.jtiCache.(*mockJTICache).reserveCalls,
+				"target resolve": app.resolveCalls,
+				"policy Load":    loader.loadCalls,
+				"mint":           app.mintCalls,
+			}
+			for name, got := range calls {
+				if got != want {
+					t.Errorf("%s calls = %d, want %d", name, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestExchange_ScopeTooLong(t *testing.T) {
 	h, _ := newTestHandler(true, nil, nil, nil)
 	longScope := strings.Repeat("a", 201)

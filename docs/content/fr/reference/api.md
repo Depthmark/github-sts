@@ -15,7 +15,7 @@ translationStatus: pending-review
 | Paramètre | Obligatoire | Description |
 |---|---|---|
 | `scope` | Oui | `org/repo` (niveau dépôt) ou `org` (niveau organisation) |
-| `identity` | Oui | Sélecteur de politique ; correspond à `{base_path}/{app}/{identity}.sts.yaml` |
+| `identity` | Oui | Sélecteur de politique ; correspond à `{base_path}/{app}/{identity}.sts.yaml`. Jusqu'à 100 lettres, chiffres, `.`, `_`, `-` et `/`. Un segment de chemin vide, `.` ou `..` renvoie `400 bad_request`. |
 | `app` | Non | Nom de l'App (par défaut à l'App unique configurée) |
 | `permission` | Non | Paire `nom:niveau`, répétable, restreignant le jeton en deçà de ce que la politique de confiance autorise. Omettez-la pour recevoir tout ce que la politique accorde. |
 

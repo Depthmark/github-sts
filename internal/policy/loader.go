@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,17 @@ type LoadRequest struct {
 	TargetRepositoryID string
 	AppName            string
 	Identity           string
+}
+
+// identityPattern leaves out %, ? and #, which would change the policy URL.
+var identityPattern = regexp.MustCompile(`^[a-zA-Z0-9._/\-]+$`)
+
+// ValidIdentity reports whether identity can only name a file under
+// {base_path}/{app}/: no path segment is empty, "." or "..". GitHub resolves
+// ".." across repositories, so any other value lets a caller choose the
+// repository its trust policy comes from.
+func ValidIdentity(identity string) bool {
+	return identityPattern.MatchString(identity) && identity != "." && fs.ValidPath(identity)
 }
 
 // TokenProvider provides GitHub installation tokens for accessing policy
@@ -149,6 +162,9 @@ func (l *GitHubPolicyLoader) Load(ctx context.Context, request LoadRequest) (*Tr
 	}
 	if !validGitHubID(GitHubID(request.TargetOwnerID)) || !validGitHubID(GitHubID(request.TargetRepositoryID)) {
 		return nil, fmt.Errorf("policy load requires immutable target owner and repository IDs")
+	}
+	if !ValidIdentity(request.Identity) {
+		return nil, fmt.Errorf("policy load refuses identity %q: it could leave the policy directory", request.Identity)
 	}
 	cacheKey := request.cacheKey()
 
