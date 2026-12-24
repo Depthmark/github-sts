@@ -359,8 +359,23 @@ passed Go admission; callers and Rego modules cannot add records there.
 
 Cross-org exception admission rejects unknown/missing fields, malformed IDs or
 permissions, duplicate contexts, identical owner/approver identities, future
-creation, expired records, and lifetimes over 30 days. Expired records are
-filtered at evaluation time even if bundle refresh fails.
+creation, and lifetimes over 30 days.
+
+An expired record does not stop the broker from starting or from reloading the
+bundle. It stops granting at its `expires_at`, even if bundle refresh fails: the
+example baseline denies the exchange it covered with
+`sts.relationship.cross_org`, and every other exchange keeps working. The broker
+logs one warning that names the `exception_id`, and counts the record under
+`githubsts_bundle_policy_exceptions_total{status="expired"}` when the bundle
+exposes an `inventory` document. To renew an exception, replace its record: a
+second record for the same source, target, app and identity is refused as a
+duplicate, even when the first one has expired.
+
+Write rules against `input.authorization.cross_org_exceptions`, never against
+`data.sts.enterprise_config.v1.cross_org_exceptions`. The broker removes expired
+records from the data document only when it loads the bundle, so a rule that
+reads the data can keep granting after `expires_at`, until the next successful
+load.
 
 `cross_org_exceptions` is a field on the enterprise bundle's own data
 document (`data.sts.enterprise_config.v1`, built into the OCI bundle

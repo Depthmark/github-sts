@@ -28,6 +28,7 @@ grep abc-123 /var/log/github-sts.log
 | **Required-mode startup fails bundle validation** | Configure exactly one global bundle with `apps: []` and `fail_mode: closed`. Every required-mode bundle must be cosign verified and use an OCI ref pinned to `@sha256:` plus 64 lowercase hex characters. |
 | **Startup fails mandatory bundle admission** | Verify the baseline exposes `data.sts.enterprise.v1.decision` and `.metadata`; metadata declares v1, a nonempty policy revision, both required controls, and a known-good admission context. That context must allow and all four isolated negative probes must deny. |
 | **Startup warns that enterprise bundle enforcement is optional** | This is deliberate posture signaling. Use `required` for production. `/health.security.yaml_only_authorization_possible` is `true` only when at least one configured App lacks global or App-scoped bundle coverage. |
+| **Log warns** `cross-org exception expired and no longer grants` | The exchange that the logged `exception_id` covered is now denied with `sts.relationship.cross_org`, and every other exchange keeps working. Replace the record to renew it, or remove it, then publish a new bundle revision. See [Enterprise Rego bundles]({{< relref "/reference/configuration#enterprise-rego-bundles" >}}). |
 
 ### OIDC validation
 

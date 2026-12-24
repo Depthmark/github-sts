@@ -264,3 +264,11 @@ Les politiques de confiance sont des fichiers YAML stockés **dans le dépôt ci
 Le chemin de base est configurable via `GITHUBSTS_POLICY_BASE_PATH` (par défaut `.github/sts`).
 
 Consultez le guide [Politiques de confiance]({{< relref "/concepts/trust-policies" >}}) pour le schéma complet de politique, les exemples et les conseils de sécurité.
+
+## Bundles Rego d'entreprise {#enterprise-rego-bundles}
+
+Cette section décrit seulement l'expiration des exceptions inter-organisations. Pour les autres réglages des bundles, lisez la [page en anglais]({{< relref path="/reference/configuration" lang="en" >}}#enterprise-rego-bundles).
+
+Un enregistrement `cross_org_exceptions` expiré n'empêche le broker ni de démarrer ni de recharger le bundle. Il cesse d'accorder l'accès à son `expires_at`, même si l'actualisation du bundle échoue : la politique de base d'exemple refuse l'échange qu'il couvrait avec `sts.relationship.cross_org`, et tous les autres échanges continuent de fonctionner. Le broker journalise un avertissement qui nomme l'`exception_id`, et compte l'enregistrement sous `githubsts_bundle_policy_exceptions_total{status="expired"}` lorsque le bundle expose un document `inventory`. Pour renouveler une exception, remplacez son enregistrement : un second enregistrement pour les mêmes source, cible, App et identité est refusé comme doublon, même lorsque le premier a expiré.
+
+Écrivez les règles à partir de `input.authorization.cross_org_exceptions`, jamais à partir de `data.sts.enterprise_config.v1.cross_org_exceptions`. Le broker retire les enregistrements expirés du document de données seulement lorsqu'il charge le bundle : une règle qui lit ces données peut donc continuer d'accorder l'accès après `expires_at`, jusqu'au prochain chargement réussi.

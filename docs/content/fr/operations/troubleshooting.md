@@ -25,6 +25,7 @@ grep abc-123 /var/log/github-sts.log
 |---|---|
 | **Échec de construction Docker** avec `go.mod requires go >= X` | Mettez à jour `FROM golang:X-alpine` dans le `Dockerfile` pour correspondre à `go.mod` |
 | **Échec de la vérification de santé** | Vérifiez que `GITHUBSTS_CONFIG_PATH` est défini et que le fichier existe |
+| **Le journal avertit** `cross-org exception expired and no longer grants` | L'échange que couvrait l'`exception_id` journalisé est désormais refusé avec `sts.relationship.cross_org`, et tous les autres échanges continuent de fonctionner. Remplacez l'enregistrement pour le renouveler, ou retirez-le, puis publiez une nouvelle révision du bundle. Voir [Bundles Rego d'entreprise]({{< relref "/reference/configuration#enterprise-rego-bundles" >}}). |
 
 ### Validation OIDC
 
