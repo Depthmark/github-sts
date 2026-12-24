@@ -267,6 +267,7 @@ func (m *LiveManager) fetchAndInstall(ctx context.Context, kind string) error {
 	m.mu.Lock()
 	previousDigest := m.digest
 	previousRevision := m.policyRevision
+	previousLoad := m.loadedAt
 	m.engine = eng
 	m.digest = fetch.Digest
 	m.loadedAt = now
@@ -286,6 +287,18 @@ func (m *LiveManager) fetchAndInstall(ctx context.Context, kind string) error {
 	metrics.BundlePolicyRevisionInfo.WithLabelValues(m.name, fetch.Digest, manifestRevision).Set(1)
 	metrics.BundleAgeSeconds.WithLabelValues(m.name).Set(0)
 	m.updateExceptionMetrics(fetch.Digest, exceptions)
+	for _, ex := range eng.crossOrgExceptions {
+		// Warn once per digest, not at every poll.
+		alreadyWarned := previousDigest == fetch.Digest && !ex.expiresAt.After(previousLoad)
+		if ex.expiresAt.After(now) || alreadyWarned {
+			continue
+		}
+		m.slogger.Warn("bundle "+kind+": cross-org exception expired and no longer grants",
+			"exception_id", safeLabel(ex.input.ExceptionID),
+			"expires_at", ex.input.ExpiresAt,
+			"digest", fetch.Digest,
+		)
+	}
 	return nil
 }
 

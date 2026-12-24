@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -641,7 +642,14 @@ func TestValidateEnterprisePolicyData_Exceptions(t *testing.T) {
 				exception["created_at"] = now.Add(-48 * time.Hour).Format(time.RFC3339)
 				exception["expires_at"] = now.Add(-24 * time.Hour).Format(time.RFC3339)
 			},
-			wantErr: "is expired",
+		},
+		{
+			name: "expired with a lifetime over 30 days",
+			mutate: func(_ map[string]any, exception map[string]any) {
+				exception["created_at"] = now.Add(-40 * 24 * time.Hour).Format(time.RFC3339)
+				exception["expires_at"] = now.Add(-24 * time.Hour).Format(time.RFC3339)
+			},
+			wantErr: "lifetime exceeds",
 		},
 		{
 			name: "lifetime over 30 days",
@@ -681,6 +689,17 @@ func TestValidateEnterprisePolicyData_Exceptions(t *testing.T) {
 				}
 				duplicate["exception_id"] = "xorg-002"
 				config["cross_org_exceptions"] = []any{exception, duplicate}
+			},
+			wantErr: "duplicate source/target/app/identity context",
+		},
+		{
+			name: "renewal beside the expired record",
+			mutate: func(config map[string]any, exception map[string]any) {
+				expired := maps.Clone(exception)
+				expired["exception_id"] = "xorg-000"
+				expired["created_at"] = now.Add(-48 * time.Hour).Format(time.RFC3339)
+				expired["expires_at"] = now.Add(-24 * time.Hour).Format(time.RFC3339)
+				config["cross_org_exceptions"] = []any{expired, exception}
 			},
 			wantErr: "duplicate source/target/app/identity context",
 		},

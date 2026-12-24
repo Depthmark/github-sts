@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -111,10 +112,15 @@ func newEngine(ctx context.Context, tarball []byte, mandatory bool) (*Engine, er
 			return nil, fmt.Errorf("bundle engine: Rego modules may not define reserved enterprise data namespace %q", pkg)
 		}
 	}
-	if err := validateEnterprisePolicyData(b.Data, time.Now().UTC()); err != nil {
+	now := time.Now().UTC()
+	if err := validateEnterprisePolicyData(b.Data, now); err != nil {
 		return nil, fmt.Errorf("bundle engine: enterprise data admission: %w", err)
 	}
 	crossOrgExceptions := admittedEnterpriseExceptions(b.Data)
+	// A custom rule may read the data document instead of input.authorization,
+	// so decisions get a copy without expired records. The inventory keeps them.
+	decisionBundle := b.Copy()
+	dropExpiredExceptions(decisionBundle.Data, now)
 
 	decisionQueries := make([]preparedQuery, 0, len(parsed))
 	exceptionQueries := make([]preparedQuery, 0)
@@ -135,7 +141,7 @@ func newEngine(ctx context.Context, tarball []byte, mandatory bool) (*Engine, er
 				query := "data." + pkg + ".decision"
 				pq, err := rego.New(
 					rego.Query(query),
-					rego.ParsedBundle("sts-org", &b),
+					rego.ParsedBundle("sts-org", &decisionBundle),
 				).PrepareForEval(ctx)
 				if err != nil {
 					return nil, fmt.Errorf("bundle engine: preparing query %q: %w", query, err)
@@ -165,7 +171,7 @@ func newEngine(ctx context.Context, tarball []byte, mandatory bool) (*Engine, er
 		if !mandatoryMetadataFound {
 			return nil, fmt.Errorf("bundle engine: mandatory metadata %q is required", mandatoryMetadata)
 		}
-		pq, err := prepareBundleQuery(ctx, &b, mandatoryPackage, mandatoryEntrypoint)
+		pq, err := prepareBundleQuery(ctx, &decisionBundle, mandatoryPackage, mandatoryEntrypoint)
 		if err != nil {
 			return nil, err
 		}
@@ -432,7 +438,9 @@ func mandatoryProbeInput(admission admissionContext) Input {
 }
 
 func (e *Engine) requireProbeDecision(ctx context.Context, input Input, wantAllow bool) error {
-	input.Authorization = &InputAuthorization{CrossOrgExceptions: e.activeCrossOrgExceptions(time.Now().UTC())}
+	// The zero time precedes every expiry: probes see expired records too, so a
+	// bundle that passed admission still passes after a date. Eval does not.
+	input.Authorization = &InputAuthorization{CrossOrgExceptions: e.activeCrossOrgExceptions(time.Time{})}
 	q := e.decisions[0]
 	decision, err := evalPackageDecision(ctx, q, input)
 	if err != nil {
@@ -567,6 +575,24 @@ func admittedEnterpriseExceptions(data map[string]any) []admittedCrossOrgExcepti
 	return out
 }
 
+func dropExpiredExceptions(data map[string]any, now time.Time) {
+	sts, _ := objectField(data, "sts")
+	enterprise, _ := objectField(sts, "enterprise_config")
+	config, ok := objectField(enterprise, "v1")
+	if !ok {
+		return
+	}
+	exceptions, _ := config["cross_org_exceptions"].([]any)
+	config["cross_org_exceptions"] = slices.DeleteFunc(exceptions, func(raw any) bool {
+		exception, _ := raw.(map[string]any)
+		value, _ := exception["expires_at"].(string)
+		expiresAt, err := time.Parse(time.RFC3339, value)
+		return err != nil || !now.Before(expiresAt)
+	})
+}
+
+// validateCrossOrgException accepts an expired record: refusing it would refuse
+// the whole bundle on a date, and Eval already ignores it.
 func validateCrossOrgException(exception map[string]any, now time.Time) (string, error) {
 	allowedFields := map[string]bool{
 		"exception_id": true, "rule_id": true, "source": true, "target": true,
@@ -640,9 +666,6 @@ func validateCrossOrgException(exception map[string]any, now time.Time) (string,
 	}
 	if expiresAt.Sub(createdAt) > maxExceptionLifetime {
 		return "", fmt.Errorf("exception lifetime exceeds %s", maxExceptionLifetime)
-	}
-	if !expiresAt.After(now) {
-		return "", fmt.Errorf("exception is expired")
 	}
 	return values["exception_id"], nil
 }
