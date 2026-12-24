@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -200,6 +201,55 @@ func TestAppTokenProvider_ResolveTarget_RejectsNonCanonicalScope(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not canonical") {
 		t.Fatalf("expected non-canonical scope error, got %v", err)
 	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestAppTokenProvider_ResolveTarget_SharedLookupJudgesEachSpelling holds the
+// lookup a misspelled scope started until a correct caller waits on it too.
+func TestAppTokenProvider_ResolveTarget_SharedLookupJudgesEachSpelling(t *testing.T) {
+	srv := targetTestServer(t, "Depthmark", "github-sts", 268749784, 1198676434, nil)
+	defer srv.Close()
+
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		lookups := 0
+		client := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasPrefix(r.URL.Path, "/repos/") && !strings.HasSuffix(r.URL.Path, "/installation") {
+				lookups++
+				<-release
+			}
+			w := httptest.NewRecorder()
+			srv.Config.Handler.ServeHTTP(w, r)
+			return w.Result(), nil
+		})}
+		p := newTestProvider(t, "test-app", "test-app", 12345, generateTestKey(t), testAPIURL, client)
+
+		var misspelledErr, correctErr error
+		var identity TargetIdentity
+		go func() {
+			_, misspelledErr = p.ResolveTarget(t.Context(), RepositoryScope{Owner: "depthmark", Repository: "github-sts"})
+		}()
+		synctest.Wait()
+		go func() {
+			identity, correctErr = p.ResolveTarget(t.Context(), RepositoryScope{Owner: "Depthmark", Repository: "github-sts"})
+		}()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+
+		if !errors.Is(misspelledErr, ErrTargetScopeNotCanonical) {
+			t.Errorf("misspelled caller: got error %v, want ErrTargetScopeNotCanonical", misspelledErr)
+		}
+		if correctErr != nil || identity.RepositoryID != "1198676434" {
+			t.Errorf("correct caller: got %+v, error %v, want repository 1198676434", identity, correctErr)
+		}
+		if lookups != 1 {
+			t.Errorf("got %d repository lookups, want 1 shared by both callers", lookups)
+		}
+	})
 }
 
 func TestAppTokenProvider_ResolveTarget_RejectsInvalidIdentity(t *testing.T) {
