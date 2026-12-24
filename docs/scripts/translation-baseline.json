@@ -19,7 +19,7 @@
     "concepts/trust-policies.md": ["headings"],
     "operations/troubleshooting.md": ["headings"],
     "operations/upgrades.md": ["headings"],
-    "reference/configuration.md": ["headings", "ratio"],
+    "reference/configuration.md": ["headings"],
     "reference/metrics.md": ["headings"]
   }
 }

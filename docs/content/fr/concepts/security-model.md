@@ -12,7 +12,7 @@ github-sts repose sur cinq principes de sécurité :
 
 ### 1. Zéro crédentiel stocké
 
-github-sts ne stocke jamais de jetons OIDC, de PAT GitHub ni de crédentiels à longue durée de vie. Le seul secret qu'il peut détenir est la clé privée de la GitHub App, montée depuis un magasin de secrets (Kubernetes Secret, Vault). Avec un [signer]({{< relref "/reference/configuration#signer" >}}), il n'en détient aucun : la clé reste dans Azure Key Vault, et github-sts ne reçoit que les signatures du JWT de l'App.
+github-sts ne stocke jamais de jetons OIDC, de PAT GitHub ni de crédentiels à longue durée de vie. Le seul secret qu'il peut détenir est la clé privée de la GitHub App, montée depuis un magasin de secrets (Kubernetes Secret, Vault). Avec un [signer]({{< relref "/reference/configuration#signer" >}}), il n'en détient aucun : la clé reste dans Azure Key Vault ou dans Vault Transit, et github-sts ne reçoit que les signatures du JWT de l'App.
 
 ### 2. Privilège minimal
 

@@ -35,11 +35,12 @@ import (
 	"github.com/depthmark/github-sts/internal/tracing"
 	"github.com/depthmark/go-ghkit"
 	"github.com/depthmark/go-ghkit/azure"
+	"github.com/depthmark/go-ghkit/vault"
 
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -464,12 +465,12 @@ var errNoCloud = errors.New("names no cloud github-sts can sign in")
 // newKeyOpener; tests substitute their own so that no test reaches a cloud.
 type keyOpener func(inst config.AppInstanceConfig) (ghkit.Signer, error)
 
-// newKeyOpener returns the PEM signer Load built, and opens a vault key
-// through one go-ghkit provider per cloud, signing as the cloud identity the
-// signer names: the keys of one identity share its credential. The provider
-// is built on first use, so a broker with no vault key never builds an Azure
-// credential. Load has already checked that every signer names a defined
-// identity.
+// newKeyOpener returns the PEM signer Load built, and opens a key held in a
+// cloud through that cloud's go-ghkit module, signing as the cloud identity
+// the signer names. The Azure keys of one identity share its credential, from
+// one provider built on first use, so a broker with no Azure key never builds
+// one; each Vault key logs in to Vault on its own. Load has already checked
+// that every signer names a defined identity.
 func newKeyOpener(identities map[string]config.CloudIdentityConfig) keyOpener {
 	var azureProvider *azure.Provider
 	return func(inst config.AppInstanceConfig) (ghkit.Signer, error) {
@@ -501,10 +502,46 @@ func newKeyOpener(identities map[string]config.CloudIdentityConfig) keyOpener {
 				return nil, fmt.Errorf("signer: cloud identity %q: %w", inst.Signer.CloudIdentity, err)
 			}
 			return key, nil
+		case config.ProviderVault:
+			mount, name, err := splitTransitKeyID(inst.Signer.KeyID)
+			if err != nil {
+				return nil, fmt.Errorf("signer.key_id: %w", err)
+			}
+			key, err := vault.NewKey(vault.Config{
+				Address:    identity.Vault.Address,
+				CACertFile: identity.Vault.CACertFile,
+				AuthMount:  identity.Vault.AuthMount,
+				Role:       identity.Vault.Role,
+				Mount:      mount,
+				Key:        name,
+				TokenFile:  identity.Vault.TokenFile,
+			})
+			if err != nil {
+				// The refused field is the identity's or the key identifier's
+				// (its mount or its name), so the message names both.
+				return nil, fmt.Errorf("signer: key_id %q with cloud identity %q: %w", inst.Signer.KeyID, inst.Signer.CloudIdentity, err)
+			}
+			return key, nil
 		default:
 			return nil, fmt.Errorf("signer.cloud_identity %q %w", inst.Signer.CloudIdentity, errNoCloud)
 		}
 	}
+}
+
+// transitKeysSegment separates a Transit engine's mount from a key's name in
+// the path Vault gives the key.
+const transitKeysSegment = "/keys/"
+
+// splitTransitKeyID splits the path of a Transit key, <mount>/keys/<name>, as
+// vault read takes it. A mount path can itself hold /keys/ and a key name
+// cannot, so the last one separates them. vault.NewKey checks the syntax of
+// both parts.
+func splitTransitKeyID(keyID string) (mount, name string, err error) {
+	i := strings.LastIndex(keyID, transitKeysSegment)
+	if i < 0 {
+		return "", "", fmt.Errorf("%q must be the path of a Transit key, <mount>/keys/<name>", keyID)
+	}
+	return keyID[:i], keyID[i+len(transitKeysSegment):], nil
 }
 
 // openAppCredentials opens every App instance's key and signs a first App
