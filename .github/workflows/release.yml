@@ -1,9 +1,11 @@
 ---
 name: Release
 
+# release-please pushes the tag and leaves the release as a draft. The Go job
+# uploads the archives to that draft, then publishes it.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag_name:
@@ -14,7 +16,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: release-${{ inputs.tag_name || github.event.release.tag_name }}
+  group: release-${{ inputs.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          TAG_NAME: ${{ inputs.tag_name || github.event.release.tag_name }}
+          TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
         shell: bash
         run: |
           if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc|dev)\.[0-9]+)?(\+[a-zA-Z0-9.]+)?$ ]]; then
@@ -53,16 +55,12 @@ jobs:
             exit 1
           fi
 
-          release_tag="$(gh release view "$TAG_NAME" --repo "$REPOSITORY" --json tagName --jq .tagName)"
-          if [[ "$release_tag" != "$TAG_NAME" ]]; then
-            echo "GitHub Release tag $release_tag does not match $TAG_NAME" >&2
-            exit 1
-          fi
-
-          # Only the newest stable release moves the :latest image tag.
-          latest_stable_tag="$(gh release view --repo "$REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+          # Only the newest stable tag moves the :latest image tag. Read tags, not
+          # releases: this job's read-only token cannot see a draft release.
+          latest_stable_tag="$(gh api --paginate "repos/$REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
           publish_docker=false
-          if [[ -n "$latest_stable_tag" && "$TAG_NAME" == "$latest_stable_tag" ]]; then
+          if [[ "$TAG_NAME" == "$latest_stable_tag" ]]; then
             publish_docker=true
           fi
 
