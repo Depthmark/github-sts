@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.2.0](https://github.com/Depthmark/github-sts/compare/v0.1.4...v0.2.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* call GitHub as the App through go-ghkit ([#148](https://github.com/Depthmark/github-sts/issues/148))
+
+### refactor
+
+* call GitHub as the App through go-ghkit ([#148](https://github.com/Depthmark/github-sts/issues/148)) ([f548c73](https://github.com/Depthmark/github-sts/commit/f548c737d85e3206f1e2779b70e67cc61da89063))
+
+
+### ✨ Features
+
+* return error help in English or French through Accept-Language ([#138](https://github.com/Depthmark/github-sts/issues/138)) ([08ca6ae](https://github.com/Depthmark/github-sts/commit/08ca6ae4226ad74099518d6f7c205e6f845e19c2))
+* sign App JWTs with Vault Transit ([#160](https://github.com/Depthmark/github-sts/issues/160)) ([245f745](https://github.com/Depthmark/github-sts/commit/245f745d6d23f13eec7627a8dbeba50f39ac7941))
+
+
+### 🐛 Bug Fixes
+
+* answer refused methods with the documented JSON 405 ([#140](https://github.com/Depthmark/github-sts/issues/140)) ([c8730ca](https://github.com/Depthmark/github-sts/commit/c8730ca9b61043e559b5adb23c4e1d107c1963b4))
+* bound caller-chosen methods and paths in metrics, traces and logs ([#144](https://github.com/Depthmark/github-sts/issues/144)) ([36580a4](https://github.com/Depthmark/github-sts/commit/36580a4b0bb22839123fbde39935be3181b61491))
+* start with tracing enabled after the OpenTelemetry update ([#154](https://github.com/Depthmark/github-sts/issues/154)) ([11b7582](https://github.com/Depthmark/github-sts/commit/11b758220f3e5ca209e27348e1b4e9348d16db2a))
+
+
+### 📦 Dependencies
+
+* **deps:** bump chainguard/go from `0a7699f` to `75b3567` in the docker-dependencies group ([#147](https://github.com/Depthmark/github-sts/issues/147)) ([dd110cb](https://github.com/Depthmark/github-sts/commit/dd110cb8c3239b77c7c64fb252d1ba214c882788))
+* **deps:** bump github/codeql-action/upload-sarif from 4.39.4 to 4.39.5 in the github-actions-dependencies group ([#145](https://github.com/Depthmark/github-sts/issues/145)) ([8cc6c2d](https://github.com/Depthmark/github-sts/commit/8cc6c2d51ec3de88d615cb2187eda2bbde8faf58))
+* **deps:** bump the docker-dependencies group across 1 directory with 2 updates ([#149](https://github.com/Depthmark/github-sts/issues/149)) ([bf4dd4f](https://github.com/Depthmark/github-sts/commit/bf4dd4fed447ff86513aa0315a844a047490b583))
+* **deps:** bump the docker-dependencies group with 2 updates ([#141](https://github.com/Depthmark/github-sts/issues/141)) ([ebfc6f0](https://github.com/Depthmark/github-sts/commit/ebfc6f0a7e3623ed629835239182077c88fc5b85))
+* **deps:** bump the github-actions-dependencies group across 1 directory with 7 updates ([#153](https://github.com/Depthmark/github-sts/issues/153)) ([9877859](https://github.com/Depthmark/github-sts/commit/98778592c917dd88b497b532fef4ec1a401204c9))
+* **deps:** bump the github-actions-dependencies group with 5 updates ([#143](https://github.com/Depthmark/github-sts/issues/143)) ([68cf900](https://github.com/Depthmark/github-sts/commit/68cf9004363e65927e72679299b551493bc0cfc4))
+* **deps:** bump the github-actions-dependencies group with 5 updates ([#159](https://github.com/Depthmark/github-sts/issues/159)) ([8cde7e5](https://github.com/Depthmark/github-sts/commit/8cde7e5678b7309d1dee115b85fc66025b69144a))
+* **deps:** bump the golang-dependencies group across 1 directory with 3 updates ([#146](https://github.com/Depthmark/github-sts/issues/146)) ([ea2c37d](https://github.com/Depthmark/github-sts/commit/ea2c37dc5c6f86365be868d0c97edd793c6f3566))
+* **deps:** bump the golang-dependencies group across 1 directory with 5 updates ([#158](https://github.com/Depthmark/github-sts/issues/158)) ([57cdacc](https://github.com/Depthmark/github-sts/commit/57cdaccc496c1aef38bd6d4fd78a640bf21d2464))
+* **deps:** bump the golang-dependencies group with 3 updates ([#142](https://github.com/Depthmark/github-sts/issues/142)) ([2559a7e](https://github.com/Depthmark/github-sts/commit/2559a7e19d554868cdc6686bd2916b546045df1e))
+* **deps:** bump the golang-dependencies group with 8 updates ([#150](https://github.com/Depthmark/github-sts/issues/150)) ([e9abedc](https://github.com/Depthmark/github-sts/commit/e9abedc087faa006548d673e8fd4f2a09629f017))
+
 ## [0.1.4](https://github.com/Depthmark/github-sts/compare/v0.1.3...v0.1.4) (2026-11-21)
 
 
