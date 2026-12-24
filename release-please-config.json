@@ -10,7 +10,8 @@
       "changelog-type": "default",
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": true,
-      "draft": false,
+      "draft": true,
+      "force-tag-creation": true,
       "prerelease": false,
       "extra-files": [
         "Dockerfile",

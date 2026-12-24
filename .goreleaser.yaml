@@ -8,6 +8,8 @@
 #
 # release-please owns the tag, the CHANGELOG, and the GitHub release body.
 # `release.mode: keep-existing` keeps that body intact and only uploads assets.
+# release-please leaves the release as a draft: GoReleaser fills it, then
+# publishes it, because an immutable release accepts no asset once published.
 #
 # Local check:   make goreleaser-check
 # Local build:   make goreleaser-snapshot
@@ -82,6 +84,7 @@ signs:
 
 release:
   mode: keep-existing
+  use_existing_draft: true
   replace_existing_artifacts: true
 
 changelog:
