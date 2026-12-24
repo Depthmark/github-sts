@@ -37,7 +37,7 @@ docker run -d --name github-sts-local -p 8080:8080 \
 curl -s http://localhost:8080/health   # includes liveness, security posture, and bundle state
 ```
 
-Pin a specific release with `ghcr.io/depthmark/github-sts:0.0.3` instead of `:latest`. Building
+Pin a specific release with `ghcr.io/depthmark/github-sts:0.2.1` instead of `:latest`. Building <!-- x-release-please-version -->
 from source instead: `docker build -t github-sts:local .`, then swap the image name above.
 
 Every release also attaches `tar.gz` archives of the server for Linux and macOS on `amd64` and
