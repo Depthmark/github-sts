@@ -140,6 +140,13 @@ schéma peut malgré tout être rejeté lors de l'échange :
   de `claim_pattern` sont compilées par le broker comme des expressions RE2
   ancrées. Un motif syntaxiquement correct en YAML mais invalide comme
   expression échoue seulement au chargement de la politique par le broker.
+- **Taille des motifs.** Le broker refuse une politique dont les valeurs de
+  `subject_pattern` et de `claim_pattern` demandent ensemble plus de 10 000
+  étapes, afin qu'une seule politique ne puisse pas épuiser sa mémoire. Un
+  caractère compte pour environ une étape, et une répétition comptée multiplie
+  ce qu'elle répète : `(?:abc){1000}` demande 3 000 étapes, alors qu'un
+  `subject_pattern` habituel en demande environ 50. L'échange renvoie alors
+  `403` avec `trust_policy_invalid`, et l'événement d'audit indique la limite.
 - **Existence des identifiants.** `owner_id` et `repository_id` sont vérifiés
   quant à leur forme, pas à leur existence. Une faute de frappe qui reste
   numérique passe le schéma, puis ne correspond pas au jeton présenté.

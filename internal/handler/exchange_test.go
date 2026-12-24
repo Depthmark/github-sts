@@ -494,6 +494,44 @@ func TestExchange_InvalidTrustPolicyHasDistinctCode(t *testing.T) {
 	}
 }
 
+type staticTokenProvider struct{}
+
+func (staticTokenProvider) GetInstallationToken(context.Context, string, map[string]string, []string, string) (string, string, error) {
+	return "test-token", "", nil
+}
+
+func TestExchange_PolicyOverThePatternLimit(t *testing.T) {
+	repository := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(policyOverThePatternLimit()))
+	}))
+	defer repository.Close()
+	loader := policy.NewGitHubLoader(map[string]policy.TokenProvider{"test-app": staticTokenProvider{}},
+		nil, nil, repository.URL, "", time.Minute, nil, nil)
+	app := &mockExchangeApp{target: github.TargetIdentity{
+		Scope: "org/target", Owner: "org", OwnerID: "1001", Repository: "target", RepositoryID: "3001",
+	}}
+	al := &recordingAuditLogger{}
+	h := authorizedExchangeHandler(app, &mockPolicyLoader{}, al)
+	h.policyLoader = loader
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, authorizedExchangeRequest())
+
+	assertErrorCode(t, w, http.StatusForbidden, CodeTrustPolicyInvalid)
+	if app.mintCalls != 0 {
+		t.Fatalf("mint calls = %d, want 0", app.mintCalls)
+	}
+	event := al.lastEvent()
+	if event.Result != audit.ResultPolicyInvalid {
+		t.Errorf("audit result = %q, want %q", event.Result, audit.ResultPolicyInvalid)
+	}
+	for _, want := range []string{"subject_pattern", "limit of 10000 steps"} {
+		if !strings.Contains(event.ErrorReason, want) {
+			t.Errorf("audit error reason = %.200q, want it to contain %q", event.ErrorReason, want)
+		}
+	}
+}
+
 const authorizedSubject = "repo:org@1001/source@2001:ref:refs/heads/main"
 
 func TestExchange_TargetOutsideInstallationLogsTheFix(t *testing.T) {

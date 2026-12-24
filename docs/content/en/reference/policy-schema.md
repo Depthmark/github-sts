@@ -135,6 +135,12 @@ at exchange time:
 - **Regex validity.** `subject_pattern` and `claim_pattern` values are compiled
   by the broker as anchored RE2 expressions. A pattern that is well-formed YAML
   but not a valid expression fails only when the broker loads the policy.
+- **Pattern size.** The broker refuses a policy whose `subject_pattern` and
+  `claim_pattern` values take more than 10,000 steps together, so that one
+  policy cannot exhaust its memory. A character takes about one step, and a
+  counted repeat multiplies what it repeats: `(?:abc){1000}` takes 3,000 steps,
+  where a usual `subject_pattern` takes about 50. The exchange then returns
+  `403` with `trust_policy_invalid`, and the audit event names the limit.
 - **Real identifiers.** `owner_id` and `repository_id` are checked for shape,
   not for existence. A typo that stays numeric passes the schema and then fails
   to match the presented token.

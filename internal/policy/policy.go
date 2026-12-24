@@ -7,7 +7,9 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,6 +20,12 @@ import (
 )
 
 const githubActionsIssuer = "https://token.actions.githubusercontent.com"
+
+// maxPatternSteps bounds the patterns of one policy together. Go expands a
+// counted repeat such as (?:aaa){1000} in memory, so without it a policy of a
+// few KB makes the broker allocate gigabytes. A usual subject_pattern takes
+// about 50 steps.
+const maxPatternSteps = 10_000
 
 // ValidationError identifies a trust-policy definition that is syntactically
 // or structurally invalid. Callers should distinguish it from upstream fetch
@@ -325,20 +333,23 @@ func (p *TrustPolicy) Validate(declaredGitHubIssuers ...string) error {
 		return validationErrorf("trust policy: github is only valid for issuer %q or an issuer declared in oidc.github_issuers", githubActionsIssuer)
 	}
 
+	steps := 0
 	if p.SubjectPattern != "" {
-		if _, err := compileFullMatch(p.SubjectPattern); err != nil {
+		if err := checkPattern(p.SubjectPattern, &steps); err != nil {
 			return validationErrorf("trust policy: invalid subject_pattern: %w", err)
 		}
 	}
 
-	for name, pattern := range p.ClaimPattern {
+	// Sorted, so a policy over the limit always names the same claim.
+	for _, name := range slices.Sorted(maps.Keys(p.ClaimPattern)) {
+		pattern := p.ClaimPattern[name]
 		if strings.TrimSpace(name) == "" {
 			return validationErrorf("trust policy: claim_pattern contains an empty claim name")
 		}
 		if pattern == "" {
 			return validationErrorf("trust policy: claim_pattern for %q is empty", name)
 		}
-		if _, err := compileFullMatch(pattern); err != nil {
+		if err := checkPattern(pattern, &steps); err != nil {
 			return validationErrorf("trust policy: invalid claim_pattern for %q: %w", name, err)
 		}
 	}
@@ -393,8 +404,59 @@ func validGitHubID(id GitHubID) bool {
 	return id != "" && nonZero
 }
 
+func fullMatch(pattern string) string { return "^(?:" + pattern + ")$" }
+
 func compileFullMatch(pattern string) (*regexp.Regexp, error) {
-	return regexp.Compile("^(?:" + pattern + ")$")
+	return regexp.Compile(fullMatch(pattern))
+}
+
+// checkPattern reports whether pattern compiles and keeps the policy within
+// maxPatternSteps. It adds the pattern to steps, the total of the policy so far:
+// its steps, or its length when that is larger.
+func checkPattern(pattern string, steps *int) error {
+	errLimit := fmt.Errorf("the patterns of this policy are over the limit of %d steps", maxPatternSteps)
+	// Parsing costs memory too, 5 KB for the 3 bytes of \pL, so the length is
+	// checked first.
+	if *steps+len(pattern) > maxPatternSteps {
+		return errLimit
+	}
+	re, err := syntax.Parse(fullMatch(pattern), syntax.Perl)
+	if err != nil {
+		return err
+	}
+	*steps += max(len(pattern), patternSteps(re))
+	if *steps > maxPatternSteps {
+		return errLimit
+	}
+	_, err = compileFullMatch(pattern)
+	return err
+}
+
+// patternSteps returns how many instructions re compiles to, or slightly more,
+// without expanding its counted repeats. It counts as regexp/syntax does for its
+// own limit of 3.3 million.
+func patternSteps(re *syntax.Regexp) int {
+	steps := 0
+	for _, sub := range re.Sub {
+		steps += patternSteps(sub)
+	}
+	switch re.Op {
+	case syntax.OpLiteral:
+		steps = len(re.Rune)
+	case syntax.OpCapture, syntax.OpStar:
+		steps += 2
+	case syntax.OpPlus, syntax.OpQuest:
+		steps++
+	case syntax.OpAlternate:
+		steps += len(re.Sub) - 1
+	case syntax.OpRepeat:
+		if re.Max == -1 { // x{2,} is xx+
+			steps = max(1, re.Min)*steps + 2
+		} else { // x{2,5} is xx(x(x(x)?)?)?
+			steps = re.Max*steps + re.Max - re.Min
+		}
+	}
+	return max(1, steps)
 }
 
 // Permission levels GitHub accepts, grouped by which permissions accept them.
