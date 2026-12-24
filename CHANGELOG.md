@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.1](https://github.com/Depthmark/github-sts/compare/v0.2.0...v0.2.1) (2026-12-24)
+
+
+### 🐛 Bug Fixes
+
+* bound the size of the patterns in a trust policy ([#165](https://github.com/Depthmark/github-sts/issues/165)) ([4eaacf2](https://github.com/Depthmark/github-sts/commit/4eaacf2dc365394f2112d8cbaf948f6d969c9da8))
+* build with Go 1.27.5 ([#163](https://github.com/Depthmark/github-sts/issues/163)) ([bcaa07f](https://github.com/Depthmark/github-sts/commit/bcaa07f029501a10d390d9c310fb0ceeb906ab51))
+* keep a bundle loaded when one of its exceptions expires ([#164](https://github.com/Depthmark/github-sts/issues/164)) ([3538c20](https://github.com/Depthmark/github-sts/commit/3538c201081aa199795a93863dd5b88d1e351716))
+* refuse relative path segments in identity ([#161](https://github.com/Depthmark/github-sts/issues/161)) ([4ee5744](https://github.com/Depthmark/github-sts/commit/4ee574433c293ffe6d1db95bc202b3be300d9d98))
+
 ## [0.2.0](https://github.com/Depthmark/github-sts/compare/v0.1.4...v0.2.0) (2026-12-24)
 
 
