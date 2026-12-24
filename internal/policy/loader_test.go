@@ -218,6 +218,58 @@ func TestGitHubLoader_RequiresRepositoryScopeAndImmutableTargetIDs(t *testing.T)
 	}
 }
 
+func TestGitHubLoader_RefusesIdentityOutsideThePolicyDirectory(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	identities := []string{
+		"", ".", "..", "/ci", "ci/", "team//ci", "./ci", "team/./ci", "../ci", "team/../ci", "team/..",
+		"../../../../../../attacker/evil/contents/p",
+		"%2e%2e/ci", "ci?ref=evil", "ci#", `..\ci`,
+	}
+	for _, mode := range []Resolution{ResolutionOrgFirst, ResolutionRepoFirst, ResolutionOrgOnly} {
+		for _, identity := range identities {
+			t.Run(string(mode)+" "+identity, func(t *testing.T) {
+				requests = 0
+				tp := &mockTokenProvider{token: "ghs_test"}
+				loader := testLoaderWithMode(tp, srv.URL, "sts-policies", mode, time.Minute)
+
+				if _, err := loader.Load(context.Background(), loadRequest("myorg/myrepo", "default", identity)); err == nil {
+					t.Errorf("Load(%q) error = nil, want a refusal", identity)
+				}
+				if requests != 0 || len(tp.scopes) != 0 {
+					t.Errorf("Load(%q) made %d HTTP and %d token requests, want 0 and 0", identity, requests, len(tp.scopes))
+				}
+			})
+		}
+	}
+}
+
+func TestGitHubLoader_LoadsIdentityInsideThePolicyDirectory(t *testing.T) {
+	for _, identity := range []string{"ci", "release-1.2", "a..b", "team/ci"} {
+		t.Run(identity, func(t *testing.T) {
+			var got string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.URL.Path
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer srv.Close()
+
+			loader := testLoader(&mockTokenProvider{token: "ghs_test"}, srv.URL, "", time.Minute)
+			if _, err := loader.Load(context.Background(), loadRequest("myorg/myrepo", "default", identity)); err != nil {
+				t.Fatalf("Load(%q) error = %v, want nil", identity, err)
+			}
+			if want := "/repos/myorg/myrepo/contents/.github/sts/default/" + identity + ".sts.yaml"; got != want {
+				t.Errorf("policy path = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestGitHubLoader_CacheHit(t *testing.T) {
 	fetchCount := 0
 	policyYAML := `

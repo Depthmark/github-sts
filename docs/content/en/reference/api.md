@@ -14,7 +14,7 @@ Exchange an OIDC bearer token for a scoped GitHub installation token.
 | Parameter | Required | Description |
 |---|---|---|
 | `scope` | Yes | Exact current canonical `org/repo` target. Organization-level scopes are rejected. |
-| `identity` | Yes | Policy selector, maps to `{base_path}/{app}/{identity}.sts.yaml` |
+| `identity` | Yes | Policy selector, maps to `{base_path}/{app}/{identity}.sts.yaml`. Up to 100 letters, digits, `.`, `_`, `-` and `/`. An empty, `.` or `..` path segment returns `400 bad_request`. |
 | `app` | No | App name (defaults to single configured app) |
 | `permission` | No | Repeatable `name:level` pair narrowing the token below what the trust policy allows. Omit to receive everything the policy grants. |
 
