@@ -200,9 +200,6 @@ func (p *AppTokenProvider) fetchTarget(ctx context.Context, scope RepositoryScop
 		Repository:   repository.Name,
 		RepositoryID: strconv.FormatInt(repository.ID, 10),
 	}
-	if scope.String() != identity.Scope {
-		return TargetIdentity{}, fmt.Errorf("%w: %q", ErrTargetScopeNotCanonical, scope.String())
-	}
 
 	metrics.GitHubAPICalls.WithLabelValues(p.appName, p.instance, "resolve_target", "ok").Inc()
 	p.mu.Lock()
