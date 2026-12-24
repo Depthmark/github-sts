@@ -474,11 +474,18 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// JTI is now reserved. Release it on any failure so the client can
-	// retry with the same OIDC token after transient errors.
-	jtiReserved := true
+	// JTI is now reserved. Only a 5xx releases it, so the client can retry
+	// with the same OIDC token. A refusal keeps it: otherwise one token could
+	// ask for identity after identity, each a read on the App's GitHub quota
+	// (ADR 0024).
+	//
+	// The exchange also outlives a caller that hangs up: its cancelled GitHub
+	// call would look like a 5xx and give the token back.
+	requestCtx = context.WithoutCancel(requestCtx)
+	answer := &statusRecorder{ResponseWriter: w}
+	w = answer
 	defer func() {
-		if jtiReserved {
+		if answer.status >= http.StatusInternalServerError {
 			releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if err := h.jtiCache.Release(releaseCtx, jtiValue); err != nil {
@@ -955,9 +962,6 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Token issued — keep the JTI reserved to prevent replay.
-	jtiReserved = false
-
 	// Success.
 	event.Instance = instance
 	event.GrantedPermissions = minted.Permissions
@@ -1102,6 +1106,18 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, resp ErrorRe
 func setHelpLanguage(w http.ResponseWriter, langs []help.Language) {
 	w.Header().Set("Content-Language", help.ContentLanguage(langs))
 	w.Header().Add("Vary", "Accept-Language")
+}
+
+// statusRecorder remembers the status it sent, which decides whether the
+// exchange gives the OIDC token back.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(status int) {
+	s.status = status
+	s.ResponseWriter.WriteHeader(status)
 }
 
 // writeJSON writes a JSON response with the given status code.

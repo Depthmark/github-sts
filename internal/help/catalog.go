@@ -52,8 +52,8 @@ var catalog = map[string]Text{
 		French:  "Ce point de terminaison n'accepte pas cette méthode HTTP. Utilisez GET ou POST pour /sts/exchange, et POST pour /sts/v1/trust-policy/validate.",
 	},
 	"replay_detected": {
-		English: "This OIDC token was already exchanged, and each token works once. Request a fresh OIDC token to exchange, and reuse the GitHub token you already received until it expires.",
-		French:  "Ce jeton OIDC a déjà été échangé, et chaque jeton ne sert qu'une fois. Demandez un nouveau jeton OIDC à échanger, et réutilisez le jeton GitHub déjà reçu jusqu'à son expiration.",
+		English: "This OIDC token already got its answer, a GitHub token or a refusal, and each token gets one. If it was refused, fix the cause first. Then request a fresh OIDC token, and reuse any GitHub token you received until it expires.",
+		French:  "Ce jeton OIDC a déjà reçu sa réponse, un jeton GitHub ou un refus, et chaque jeton n'en reçoit qu'une. S'il a été refusé, corrigez d'abord la cause. Demandez ensuite un nouveau jeton OIDC, et réutilisez tout jeton GitHub reçu jusqu'à son expiration.",
 	},
 	"oidc_unavailable": {
 		English: "The server could not fetch your token issuer's signing keys, so it did not judge the token. Retry after Retry-After seconds with the same token, and tell your github-sts operator if it persists.",

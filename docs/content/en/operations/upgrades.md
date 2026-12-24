@@ -233,6 +233,19 @@ githubsts_github_api_calls_total{api_endpoint="create_token"}
 
 A guard test (`internal/metrics/labels_test.go`) now fails the build if any metric declares `app`, `instance`, `job`, `endpoint`, `service`, `namespace`, `pod`, `container`, or `node`, so this class of collision cannot come back.
 
+## Migration: a refused OIDC token is used up
+
+**A refusal now uses the OIDC token up, as a success already did. A caller that sends the same token again after a `4xx` gets `409 replay_detected`, even once the cause is fixed.** This stops one valid token from asking for identity after identity and spending the GitHub quota every team on that App shares. After a `5xx`, the same token still works. The [error response reference]({{< relref "/reference/api#error-responses" >}}) lists which codes use a token up.
+
+`github-sts-action` needs no change: it requests a fresh token on each run and never sends one again after a `4xx`.
+
+**Step-by-step migration:**
+
+1. Find the scripts and services that keep one OIDC token for several exchanges, and make them request a fresh token for each try.
+2. When you test a trust policy by hand, request a fresh OIDC token after each fix.
+3. A pod that exchanges a projected service account token, as `client.STSTokenProvider` does, sends the same token until the kubelet rotates it. After a refusal, fix the cause, then restart the pod or wait for the rotation.
+4. Deploy, then look for `jti_replay` in the audit log: right after a refusal of the same `jti`, it marks a caller that still repeats a refused token.
+
 ## Pre-upgrade checklist
 
 1. Read the release notes for breaking changes.

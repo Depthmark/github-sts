@@ -130,7 +130,7 @@ Les réponses d'erreur partagent cette forme :
 | `403` | `policy_denied` | La politique existe mais l'évaluation a échoué (subject, claim_pattern). Consultez la ligne de journal d'audit au `trace_id` pour l'écart précis. |
 | `403` | `org_policy_denied` | La politique d'entreprise a été évaluée et a refusé l'échange après que la politique YAML l'a autorisé. Consultez `bundle_decisions` dans l'audit pour le bundle, le package, la règle, l'exception et la raison. |
 | `405` | `method_not_allowed` | Le point de terminaison n'accepte pas cette méthode. L'en-tête `Allow` nomme celles qu'il accepte : `GET, POST` pour `/sts/exchange`, `POST` pour `/sts/v1/trust-policy/validate`, et `GET, HEAD` pour `/sts/v1/trust-policy.json`. |
-| `409` | `replay_detected` | JTI déjà consommé ; obtenez un nouveau jeton OIDC. |
+| `409` | `replay_detected` | Le jeton OIDC a déjà reçu sa réponse, un jeton GitHub ou un refus. Corrigez la cause d'un refus, puis obtenez un nouveau jeton OIDC. |
 | `503` | `oidc_unavailable` | Le serveur n'a pas pu récupérer les clés de l'émetteur du jeton, et n'a donc jamais évalué le jeton. Réessayez après `Retry-After` secondes avec le même jeton. Si l'erreur persiste, vérifiez l'accès du serveur aux points de terminaison de découverte et `jwks_uri` de l'émetteur. |
 | `503` | `bundle_stale` | Un bundle configuré est plus ancien que `max_staleness` et refuse les échanges dans ce cas (`fail_mode: closed`). Rétablissez la récupération ou la vérification du bundle, ou relevez `max_staleness` en connaissance de cause. |
 | `503` | `bundle_unavailable` | Le mode requis n'a pas pu prouver la participation de la base de référence obligatoire. Rétablissez la base de référence globale et réessayez. |
@@ -139,6 +139,18 @@ Les réponses d'erreur partagent cette forme :
 | `502` | `upstream_error` | Échec de la récupération de politique ou de l'émission du jeton GitHub. Consultez les journaux serveur au `trace_id`. |
 
 Une réponse `502` porte `Retry-After` en secondes lorsque GitHub a limité le débit de l'App ou a répondu par une erreur 5xx : attendez ce délai, puis réessayez. Après une limite de débit, la valeur est l'heure de réinitialisation donnée par GitHub, plafonnée à une heure ; après une erreur 5xx, elle vaut 10 secondes. Une réponse `502` sans `Retry-After` n'aboutira pas en réessayant tant qu'un opérateur n'a pas corrigé la cause.
+
+Demandez un nouveau jeton OIDC après toute réponse `4xx`, et ne renvoyez le même qu'après une réponse `5xx`. Un jeton donne droit à une seule réponse définitive : répéter un jeton refusé ne coûte donc rien au quota GitHub de l'App.
+
+| Réponse | Le même jeton OIDC ensuite |
+|---|---|
+| Succès, `app_unknown`, `issuer_not_enabled`, `policy_not_found`, `trust_policy_invalid`, `audience_mismatch`, `policy_denied` ou `org_policy_denied` | Consommé. Une seconde utilisation reçoit `409 replay_detected` sans appel à GitHub, quels que soient `scope`, `app` ou `identity`. |
+| `bad_request` | Consommé si la portée cible n'est pas canonique ou si une permission demandée dépasse la politique de confiance. Toute autre requête malformée est refusée avant que le serveur ne lise le jeton, qui reste utilisable. |
+| `oidc_invalid`, `github_identity_invalid`, ou `audience_mismatch` face au `required_audience` du serveur | Refusé de nouveau avec le même `code`, sans appel à GitHub. |
+| `method_not_allowed` | Toujours utilisable : le serveur n'a jamais lu le jeton. |
+| Toute réponse `5xx` | Toujours utilisable : le serveur évalue de nouveau le jeton. |
+
+Le serveur termine un échange même si l'appelant se déconnecte avant la réponse : raccrocher ne rend donc pas le jeton. Un appelant dont le délai a expiré peut recevoir `409 replay_detected` s'il renvoie le même jeton : il doit en demander un nouveau.
 
 Les événements d'audit liés aux bundles incluent toujours `bundle_enforcement`. Une fois le chemin des bundles atteint, `bundle_digest` et `org_decision.applicable` / `org_decision.evaluated` enregistrent la participation ; les évaluations terminées ajoutent `bundle_decisions`. Cela distingue `org_policy_denied` des échecs de dépendance et d'évaluation.
 
