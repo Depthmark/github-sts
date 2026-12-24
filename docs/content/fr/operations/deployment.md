@@ -12,7 +12,7 @@ github-sts peut être déployé avec Docker (cette page) ou avec le chart Helm s
 
 L'image officielle est publiée sur
 [`ghcr.io/depthmark/github-sts`](https://github.com/Depthmark/github-sts/pkgs/container/github-sts),
-construite à partir d'une base [distroless](https://github.com/GoogleContainerTools/distroless) avec un utilisateur non-root pour une surface d'attaque minimale. En production, fixez une version (par exemple `0.0.3`) plutôt que `latest`.
+construite à partir d'une base [distroless](https://github.com/GoogleContainerTools/distroless) avec un utilisateur non-root pour une surface d'attaque minimale. En production, fixez une version (par exemple `{{< version >}}`) plutôt que `latest`.
 
 ```bash
 # Run with config file
@@ -21,7 +21,7 @@ docker run -p 8080:8080 \
   -e GITHUBSTS_CONFIG_PATH=/etc/github-sts/config.yaml \
   -e GITHUBSTS_APP_DEFAULT_APP_ID="$GITHUBSTS_APP_DEFAULT_APP_ID" \
   -e GITHUBSTS_APP_DEFAULT_PRIVATE_KEY="$GITHUBSTS_APP_DEFAULT_PRIVATE_KEY" \
-  ghcr.io/depthmark/github-sts:0.0.3
+  ghcr.io/depthmark/github-sts:{{< version >}}
 
 # Run with env vars only
 docker run -p 8080:8080 \
@@ -30,7 +30,7 @@ docker run -p 8080:8080 \
   -e GITHUBSTS_APP_DEFAULT_PRIVATE_KEY="$GITHUBSTS_APP_DEFAULT_PRIVATE_KEY" \
   -e GITHUBSTS_OIDC_ALLOWED_ISSUERS="https://token.actions.githubusercontent.com" \
   -e GITHUBSTS_OIDC_REQUIRED_AUDIENCE="https://sts.example.com" \
-  ghcr.io/depthmark/github-sts:0.0.3
+  ghcr.io/depthmark/github-sts:{{< version >}}
 ```
 
 Pour construire depuis les sources : `docker build -t github-sts:local .` à la racine du dépôt, puis remplacez le nom d'image ci-dessus.

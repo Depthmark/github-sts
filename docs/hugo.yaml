@@ -11,6 +11,14 @@ defaultContentLanguageInSubdir: false
 disablePathToLower: true
 
 module:
+  # The `version` shortcode reads the current release from release-please's
+  # manifest. It is an asset because Hugo skips dotfiles under data/, and
+  # declaring one assets mount replaces the default, so that one is listed too.
+  mounts:
+    - source: assets
+      target: assets
+    - source: ../.release-please-manifest.json
+      target: assets/release.json
   imports:
     - path: github.com/imfing/hextra
     # Satellite documentation, imported rather than copied. Each satellite

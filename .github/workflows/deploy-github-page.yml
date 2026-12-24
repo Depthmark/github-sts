@@ -11,6 +11,9 @@ on:
       # consumers point their editors at.
       - internal/policy/yaml/schema_v1.json
       - Makefile
+      # A release changes this file and nothing under docs/, and the `version`
+      # shortcode renders it.
+      - .release-please-manifest.json
   workflow_dispatch:
 
 permissions: {}

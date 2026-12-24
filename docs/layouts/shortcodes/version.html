@@ -1,0 +1,6 @@
+{{- /* {{< version >}}: the current github-sts release, without the leading v. */ -}}
+{{- with index (resources.Get "release.json" | transform.Unmarshal) "." -}}
+{{ . }}
+{{- else -}}
+{{- errorf "no version in .release-please-manifest.json (%s)" .Position -}}
+{{- end -}}
