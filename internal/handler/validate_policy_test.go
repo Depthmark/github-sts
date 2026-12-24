@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -64,6 +67,47 @@ permissions:
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+}
+
+// policyOverThePatternLimit is a 3 KB policy whose pattern takes 3 million
+// steps, which Go would expand to hundreds of megabytes.
+func policyOverThePatternLimit() string {
+	return "issuer: https://iss.example.com\naudience: https://sts.example.com\npermissions:\n  contents: read\n" +
+		"subject_pattern: '(?:" + strings.Repeat("a", 3000) + "){1000}'\n"
+}
+
+func TestPolicyValidationHandler_PolicyOverThePatternLimitStaysSmall(t *testing.T) {
+	const parallel, maxAllocated = 10, 200 << 20
+	h := NewPolicyValidationHandler()
+	recorders := make([]*httptest.ResponseRecorder, parallel)
+
+	// TotalAlloc counts garbage too, so it bounds the heap at any moment.
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	var wg sync.WaitGroup
+	for i := range recorders {
+		recorders[i] = httptest.NewRecorder()
+		wg.Go(func() {
+			h.ServeHTTP(recorders[i], httptest.NewRequest(http.MethodPost, "/sts/v1/trust-policy/validate",
+				strings.NewReader(policyOverThePatternLimit())))
+		})
+	}
+	wg.Wait()
+	runtime.ReadMemStats(&after)
+
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > maxAllocated {
+		t.Errorf("%d requests allocated %d bytes, want at most %d", parallel, allocated, maxAllocated)
+	}
+	for _, w := range recorders {
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422; body=%.200s", w.Code, w.Body.String())
+		}
+		for _, want := range []string{"subject_pattern", "limit of 10000 steps"} {
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("body = %.200s, want it to contain %q", w.Body.String(), want)
+			}
+		}
 	}
 }
 
