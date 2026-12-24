@@ -128,7 +128,7 @@ Error responses share this shape:
 | `403` | `policy_denied` | A valid policy did not match the workload or exact immutable source-to-target relationship. Check the audit log line at `trace_id` for the precise mismatch. |
 | `403` | `org_policy_denied` | Enterprise policy was evaluated and denied the exchange after the YAML policy allowed it. Check audit `bundle_decisions` for bundle, package, rule, exception, and reason details. |
 | `405` | `method_not_allowed` | The endpoint does not accept this method. The `Allow` header names the methods it does: `GET, POST` for `/sts/exchange`, `POST` for `/sts/v1/trust-policy/validate`, and `GET, HEAD` for `/sts/v1/trust-policy.json`. |
-| `409` | `replay_detected` | JTI already consumed; obtain a fresh OIDC token. |
+| `409` | `replay_detected` | The OIDC token already got its answer, a GitHub token or a refusal. Fix the cause of a refusal, then obtain a fresh OIDC token. |
 | `503` | `oidc_unavailable` | The server could not fetch the keys of the token's issuer, so it never judged the token. Retry after `Retry-After` seconds with the same token. If it persists, check the server's route to the issuer's discovery and `jwks_uri` endpoints. |
 | `503` | `bundle_stale` | A configured bundle is older than `max_staleness` and uses fail-closed behavior. Restore bundle pull/verification or raise `max_staleness` intentionally. |
 | `503` | `bundle_unavailable` | Required mode could not prove that the mandatory baseline participated. Restore the global baseline and retry. |
@@ -137,6 +137,18 @@ Error responses share this shape:
 | `502` | `upstream_error` | Policy fetch or GitHub token mint failed. Check server logs at `trace_id`. |
 
 A `502` carries `Retry-After` in seconds when GitHub rate limited the App or answered with a 5xx: wait that long, then retry. After a rate limit, the value is GitHub's own reset time, capped at one hour; after a 5xx, it is 10 seconds. A `502` without `Retry-After` will not succeed on retry until an operator fixes the cause.
+
+Request a fresh OIDC token after any `4xx`, and send the same one again only after a `5xx`. A token buys one final answer, so repeating a refused token costs the App no GitHub quota:
+
+| Answer | The same OIDC token afterwards |
+|---|---|
+| Success, `app_unknown`, `issuer_not_enabled`, `policy_not_found`, `trust_policy_invalid`, `audience_mismatch`, `policy_denied` or `org_policy_denied` | Used up. A second use gets `409 replay_detected` without a call to GitHub, whatever `scope`, `app` or `identity` it asks for. |
+| `bad_request` | Used up when the target scope is not canonical or a requested permission exceeds the trust policy. Any other malformed request is refused before the server reads the token, and leaves it usable. |
+| `oidc_invalid`, `github_identity_invalid`, or `audience_mismatch` against the server's `required_audience` | Refused again with the same `code`, without a call to GitHub. |
+| `method_not_allowed` | Still usable: the server never read the token. |
+| Any `5xx` | Still usable: the server judges the token again. |
+
+The server finishes an exchange even when the caller disconnects first, so hanging up does not give the token back. A caller that timed out can get `409 replay_detected` when it sends the same token again: request a fresh one.
 
 Bundle-related audit events always include `bundle_enforcement`. Once the bundle
 path is reached, `bundle_digest` and `org_decision.applicable` /

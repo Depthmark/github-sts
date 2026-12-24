@@ -220,6 +220,19 @@ githubsts_github_api_calls_total{api_endpoint="create_token"}
 
 Un test de garde (`internal/metrics/labels_test.go`) fait désormais échouer la compilation si une métrique déclare `app`, `instance`, `job`, `endpoint`, `service`, `namespace`, `pod`, `container` ou `node` : cette classe de collision ne peut plus réapparaître.
 
+## Migration : un jeton OIDC refusé est consommé
+
+**Un refus consomme désormais le jeton OIDC, comme un succès le faisait déjà. Un appelant qui renvoie le même jeton après une réponse `4xx` reçoit `409 replay_detected`, même une fois la cause corrigée.** Un seul jeton valide ne peut donc plus demander une identité après l'autre et épuiser le quota GitHub que partagent toutes les équipes de cette App. Après une réponse `5xx`, le même jeton fonctionne encore. La [référence des réponses d'erreur]({{< relref "/reference/api#error-responses" >}}) liste les codes qui consomment un jeton.
+
+`github-sts-action` ne demande aucun changement : elle demande un nouveau jeton à chaque exécution et n'en renvoie jamais un après une réponse `4xx`.
+
+**Migration pas à pas :**
+
+1. Recherchez les scripts et les services qui gardent un même jeton OIDC pour plusieurs échanges, et faites-leur demander un nouveau jeton à chaque essai.
+2. Quand vous testez une politique de confiance à la main, demandez un nouveau jeton OIDC après chaque correction.
+3. Un pod qui échange un jeton de compte de service projeté, comme le fait `client.STSTokenProvider`, envoie le même jeton jusqu'à ce que le kubelet le renouvelle. Après un refus, corrigez la cause, puis redémarrez le pod ou attendez le renouvellement.
+4. Déployez, puis recherchez `jti_replay` dans le journal d'audit : juste après un refus du même `jti`, il signale un appelant qui répète encore un jeton refusé.
+
 ## Liste de contrôle avant mise à niveau
 
 1. Lisez les notes de version pour les changements cassants.
