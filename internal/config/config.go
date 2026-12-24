@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -187,8 +188,9 @@ type AppInstanceConfig struct {
 // the cloud identity that signs with it. The same two fields describe every
 // cloud: CloudIdentity names an entry of cloud_identities, whose cloud picks
 // the provider, and KeyID is the one string that cloud uses to name a key (for
-// Azure, the key's URL in the vault). The key identifier's syntax is the
-// provider's, checked when the server opens the key (ADR github-sts/0020).
+// Azure, the key's URL in the vault; for Vault, the Transit key's path,
+// <mount>/keys/<name>). The key identifier's syntax is the provider's, checked
+// when the server opens the key (ADR github-sts/0020, github-sts/0023).
 type SignerConfig struct {
 	CloudIdentity string `yaml:"cloud_identity"`
 	KeyID         string `yaml:"key_id"`
@@ -201,23 +203,32 @@ func (c SignerConfig) IsSet() bool {
 
 // CloudIdentityConfig is one identity the broker authenticates to a cloud as,
 // defined once under cloud_identities and named by every signer that signs
-// as it. Exactly one cloud's block is set; Azure is the only cloud so far.
-// The broker always authenticates by workload identity: it exchanges its
-// Kubernetes service account token for this identity (ADR github-sts/0020).
+// as it. Exactly one block is set, Azure or Vault. The broker always
+// authenticates by workload identity: it exchanges its Kubernetes service
+// account token for this identity (ADR github-sts/0020).
 type CloudIdentityConfig struct {
 	Azure *AzureIdentityConfig `yaml:"azure"`
+	Vault *VaultIdentityConfig `yaml:"vault"`
 }
 
 // ProviderAzure names Azure Key Vault (and Managed HSM), the provider of a
 // cloud_identities entry with an azure block.
 const ProviderAzure = "azure"
 
+// ProviderVault names the Transit secrets engine of HashiCorp Vault, the
+// provider of a cloud_identities entry with a vault block.
+const ProviderVault = "vault"
+
 // Provider returns the signer provider this identity authenticates to.
 func (c CloudIdentityConfig) Provider() string {
-	if c.Azure != nil {
+	switch {
+	case c.Azure != nil:
 		return ProviderAzure
+	case c.Vault != nil:
+		return ProviderVault
+	default:
+		return ""
 	}
-	return ""
 }
 
 // AzureIdentityConfig is a Microsoft Entra identity, a user-assigned managed
@@ -227,6 +238,26 @@ func (c CloudIdentityConfig) Provider() string {
 type AzureIdentityConfig struct {
 	ClientID string `yaml:"client_id"`
 	TenantID string `yaml:"tenant_id"`
+}
+
+// VaultIdentityConfig is a role of Vault's Kubernetes auth method that binds
+// the broker's service account. Every field but CACertFile is required, so
+// nothing is guessed, and none of them is a secret: the broker holds no Vault
+// token of its own and reads no VAULT_* variable (ADR github-sts/0023).
+type VaultIdentityConfig struct {
+	// Address is Vault's https URL: a scheme, a host and an optional port.
+	Address string `yaml:"address"`
+	// AuthMount is where the Kubernetes auth method is mounted, without the
+	// auth/ prefix.
+	AuthMount string `yaml:"auth_mount"`
+	// Role is the Kubernetes auth role the broker logs in as.
+	Role string `yaml:"role"`
+	// TokenFile is the path of a service account token projected for the
+	// audience the role expects. It is read again at each login.
+	TokenFile string `yaml:"token_file"`
+	// CACertFile is the path of the certificates that sign Vault's own, for a
+	// private certificate authority. Empty trusts the system's roots.
+	CACertFile string `yaml:"ca_cert_file"`
 }
 
 // RotationConfig controls how AppPool selects among a logical app's pooled
@@ -813,6 +844,45 @@ func validateEntraID(path, value, what string) error {
 	return nil
 }
 
+// validateCloudIdentity checks that ci sets exactly one cloud, with all of
+// its fields. prefix is the entry's path, in the error.
+func validateCloudIdentity(prefix string, ci CloudIdentityConfig) error {
+	switch {
+	case ci.Azure != nil && ci.Vault != nil:
+		return fmt.Errorf("%s: azure and vault are mutually exclusive: define one identity for each", prefix)
+	case ci.Azure != nil:
+		if err := validateEntraID(prefix+".azure.client_id", ci.Azure.ClientID, "the client ID of the user-assigned managed identity"); err != nil {
+			return err
+		}
+		return validateEntraID(prefix+".azure.tenant_id", ci.Azure.TenantID, "the tenant ID of the user-assigned managed identity")
+	case ci.Vault != nil:
+		return validateVaultIdentity(prefix+".vault", ci.Vault)
+	default:
+		return fmt.Errorf("%s: one of azure or vault is required, the clouds github-sts signs in", prefix)
+	}
+}
+
+// validateVaultIdentity checks that every required field of a Vault identity
+// is set and that its address is an https URL. go-ghkit/vault checks the rest
+// of each field's syntax when the server opens a key, still before it takes
+// traffic. path is the block's path, in the error.
+func validateVaultIdentity(path string, v *VaultIdentityConfig) error {
+	for _, field := range []struct{ name, value, what string }{
+		{"address", v.Address, "Vault's https URL"},
+		{"auth_mount", v.AuthMount, "the path the Kubernetes auth method is mounted at, such as kubernetes"},
+		{"role", v.Role, "the Kubernetes auth role that binds the broker's service account"},
+		{"token_file", v.TokenFile, "the path of a service account token projected for the audience the role expects"},
+	} {
+		if strings.TrimSpace(field.value) == "" {
+			return fmt.Errorf("%s.%s is required: %s", path, field.name, field.what)
+		}
+	}
+	if u, err := url.Parse(v.Address); err != nil || u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("%s.address %q must be an https URL: over plain http, the service account token and the Vault token would cross the network in clear", path, v.Address)
+	}
+	return nil
+}
+
 // validateCloudIdentities checks that every cloud identity has a valid name
 // and sets exactly one cloud with all of its fields, that every signer names
 // one that exists, and that every one is named by a signer. An identity no key
@@ -832,13 +902,7 @@ func (s *Settings) validateCloudIdentities() error {
 		if err := validateName(prefix, name); err != nil {
 			return err
 		}
-		if ci.Azure == nil {
-			return fmt.Errorf("%s: azure is required, the one cloud github-sts signs in", prefix)
-		}
-		if err := validateEntraID(prefix+".azure.client_id", ci.Azure.ClientID, "the client ID of the user-assigned managed identity"); err != nil {
-			return err
-		}
-		if err := validateEntraID(prefix+".azure.tenant_id", ci.Azure.TenantID, "the tenant ID of the user-assigned managed identity"); err != nil {
+		if err := validateCloudIdentity(prefix, ci); err != nil {
 			return err
 		}
 	}

@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/depthmark/go-ghkit v0.2.2
 	github.com/depthmark/go-ghkit/azure v0.2.2
+	github.com/depthmark/go-ghkit/vault v0.1.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/go-containerregistry v0.22.1
 	github.com/open-policy-agent/opa v1.23.3
