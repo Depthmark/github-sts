@@ -91,7 +91,7 @@ make docs-check    # build, translation parity, links and anchors, writing stand
 - **Links:** internal links and anchors resolved against the built site, because Hugo validates a `relref` target page but not its fragment.
 - **Writing standard:** no em dash or en dash in prose, no unexplained hype, no generic AI phrasing.
 
-`docs/documentation-contract.md` is the authority on structure, terminology, and how satellite repositories are imported. Read it before restructuring anything.
+`docs/documentation-contract.md` is the authority on structure, terminology, and how a page prints a version. Read it before restructuring anything.
 
 ## GitHub Actions workflows
 

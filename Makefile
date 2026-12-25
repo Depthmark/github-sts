@@ -3,7 +3,7 @@
         ci act act-actions hooks validate-examples validate-repository-policies \
         check-skills \
         docs-serve docs-build docs-check docs-links docs-style docs-translate \
-        docs-hugo-version docs-satellites docs-schema docs-chart check-github-permissions
+        docs-hugo-version docs-schema docs-parity check-github-permissions
 
 SCHEMA       ?= internal/policy/yaml/schema_v1.json
 # Where the published copy of the schema is staged for the documentation site.
@@ -20,43 +20,6 @@ HUGO_SOURCE ?= docs
 # build and CI agree. --panicOnWarning turns a version skew into a failed
 # deploy, so the mismatch is worth surfacing early.
 HUGO_VERSION := $(shell cat docs/.hugo-version 2>/dev/null)
-
-# The Action's documentation is imported, not copied, and pinned to a release
-# tag. To build against a local checkout before its tag exists, or to test
-# unreleased edits, point this at that repository's ROOT:
-#
-#   make docs-check ACTION_DOCS=../github-sts-action
-#
-# The Hugo module is the satellite repository itself, not its docs/ directory,
-# so this takes the repo root. Pointing it at .../docs would mount nothing,
-# silently; docs-satellites checks for that below.
-#
-# Never commit a branch import to docs/go.mod; see documentation-contract.md.
-ACTION_DOCS ?=
-
-ACTION_MODULE := github.com/Depthmark/github-sts-action
-
-# Each satellite with a local checkout contributes one "module -> path" pair and
-# is exempted from the pin guard. Hugo takes the pairs comma separated.
-SATELLITE_REPLACEMENTS :=
-SATELLITE_REPLACED :=
-SATELLITE_CHECKOUTS :=
-ifneq ($(strip $(ACTION_DOCS)),)
-SATELLITE_REPLACEMENTS := $(SATELLITE_REPLACEMENTS),$(ACTION_MODULE) -> $(abspath $(ACTION_DOCS))
-SATELLITE_REPLACED := $(SATELLITE_REPLACED) $(ACTION_MODULE)
-SATELLITE_CHECKOUTS := $(SATELLITE_CHECKOUTS) $(ACTION_MODULE):$(abspath $(ACTION_DOCS))
-endif
-
-ifneq ($(strip $(SATELLITE_REPLACEMENTS)),)
-HUGO_REPLACE := HUGO_MODULE_REPLACEMENTS="$(shell printf '%s' '$(SATELLITE_REPLACEMENTS)' | sed 's/^,//')"
-else
-HUGO_REPLACE :=
-endif
-
-# The guard always runs. It exempts modules that are pinned in go.mod and
-# modules that have a local replacement, so it is silent unless an import is
-# genuinely unresolvable or a supplied checkout is wrong.
-SATELLITE_GUARD := docs-satellites
 
 # Build all packages
 build:
@@ -179,49 +142,6 @@ hooks:
 
 # --- Documentation targets ---
 
-# Satellite modules are imported by docs/hugo.yaml but resolved through
-# docs/go.mod. Until a satellite has published its docs/vX.Y.Z tag there is no
-# require entry to resolve, and Hugo fails with a raw "go get" error that does
-# not say what to do. Catch that case and say it.
-.PHONY: docs-satellites
-docs-satellites:
-	@for pair in $(SATELLITE_CHECKOUTS); do \
-	  mod="$${pair%%:*}"; dir="$${pair#*:}"; \
-	  if [ ! -f "$$dir/go.mod" ] || ! grep -q "^module $$mod$$" "$$dir/go.mod" 2>/dev/null; then \
-	    echo "error: $$dir does not look like a checkout of $$mod."; \
-	    echo ""; \
-	    echo "  Point this at the repository ROOT, not its docs/ directory."; \
-	    echo "  The Hugo module is the repository; the mount reaches into docs/content."; \
-	    echo "  Expected $$dir/go.mod to declare: module $$mod"; \
-	    exit 1; \
-	  fi; \
-	done
-	@for m in $$(grep -oE 'path: (github\.com/Depthmark/[a-z-]+)' docs/hugo.yaml | awk '{print $$2}' | sort -u); do \
-	  case " $(SATELLITE_REPLACED) " in *" $$m "*) continue;; esac; \
-	  if grep -q "$$m " docs/go.mod; then continue; fi; \
-	  var=ACTION_DOCS; repo=github-sts-action; \
-	  dir=""; \
-	  for c in "../$$repo" "../../$$repo" "../../$$repo-worktree"/*/ "../../../$$repo"; do \
-	    if [ -f "$$c/go.mod" ] && grep -q "^module $$m$$" "$$c/go.mod" 2>/dev/null; then \
-	      dir="$$c"; break; \
-	    fi; \
-	  done; \
-	  if [ -z "$$dir" ]; then dir="../$$repo"; fi; \
-	  echo "error: docs/hugo.yaml imports $$m but docs/go.mod has no pin for it."; \
-	  echo ""; \
-	  echo "  That satellite has not published a release tag containing its root"; \
-	  echo "  go.mod yet. Until it does, build against a local checkout:"; \
-	  echo ""; \
-	  echo "    make $(MAKECMDGOALS) $$var=$$dir"; \
-	  echo ""; \
-	  echo "  Once the tag exists, pin it and commit go.mod and go.sum:"; \
-	  echo ""; \
-	  echo "    cd docs && hugo mod get $$m@vX.Y.Z"; \
-	  echo ""; \
-	  echo "  Never import a branch. See docs/documentation-contract.md."; \
-	  exit 1; \
-	done
-
 # Warn when the local Hugo differs from the version CI builds with.
 .PHONY: docs-hugo-version
 docs-hugo-version:
@@ -239,12 +159,12 @@ docs-schema:
 	@cp $(SCHEMA) $(SCHEMA_SITE_DIR)/trust-policy.json
 
 # Serve the documentation site locally
-docs-serve: docs-hugo-version docs-schema $(SATELLITE_GUARD)
-	$(HUGO_REPLACE) $(HUGO) server --source $(HUGO_SOURCE) --buildDrafts
+docs-serve: docs-hugo-version docs-schema
+	$(HUGO) server --source $(HUGO_SOURCE) --buildDrafts
 
 # Build the documentation site for production
-docs-build: docs-hugo-version docs-schema $(SATELLITE_GUARD)
-	$(HUGO_REPLACE) $(HUGO) --source $(HUGO_SOURCE) --gc --minify --panicOnWarning \
+docs-build: docs-hugo-version docs-schema
+	$(HUGO) --source $(HUGO_SOURCE) --gc --minify --panicOnWarning \
 		--baseURL https://depthmark.github.io/github-sts/
 
 # Every gate the docs-check workflow runs, in the same order. Each one exits
@@ -253,7 +173,7 @@ docs-check: docs-build
 	python3 docs/scripts/check-translations.py
 	python3 docs/scripts/check-links.py --base docs/public --base-path /github-sts
 	python3 docs/scripts/check-style.py
-	node docs/scripts/check-chart-docs.js
+	node docs/scripts/check-parity.js
 
 # Validate links and anchors in the generated site
 docs-links: docs-build
@@ -263,9 +183,10 @@ docs-links: docs-build
 docs-style:
 	python3 docs/scripts/check-style.py
 
-# Check that the chart pages list every value and template of the Helm chart
-docs-chart:
-	node docs/scripts/check-chart-docs.js
+# Check that the chart pages list every value and template of the Helm chart, and
+# that the Action pages list every input, output and error code of its release
+docs-parity:
+	node docs/scripts/check-parity.js
 
 # Run the translation tool locally. The tool itself is not in the repository:
 # French translation is a review task, not a generation step.

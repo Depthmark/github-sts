@@ -7,12 +7,7 @@ translationKey: security
 
 ## Supported versions
 
-| Version | Status |
-|---|---|
-| `v0.0.x` (latest) | Supported |
-| `v0.0.3` | Supported |
-
-We support the latest release and one version back. Older versions do not receive security patches.
+We support the latest release, {{< version >}}, and the release before it. Older versions do not receive security patches.
 
 ## Reporting a vulnerability
 

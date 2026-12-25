@@ -124,7 +124,7 @@ image:
 
 Sur un cluster qui vérifie les images à l'admission, épinglez plutôt `image.digest` et laissez `tag` vide. Voir [Installation]({{< relref "installation" >}}).
 
-Consultez [Compatibilité]({{< relref "/integrations/compatibility" >}}) avant d'éloigner l'image serveur de l'`appVersion` du chart. Cette page liste les combinaisons vérifiées de versions du serveur, du chart et de l'action.
+Gardez l'image serveur à l'`appVersion` du chart : les deux sont testés et publiés ensemble. Lisez [Compatibilité]({{< relref "/integrations/compatibility" >}}) avant d'exécuter une autre version du serveur.
 
 ## Clés privées refusées depuis la 0.2.0
 
@@ -203,7 +203,7 @@ Un retour arrière restaure le ConfigMap et le Secret d'authentification géré 
 ## Avant une mise à niveau en production
 
 1. Lisez le [changelog](https://github.com/Depthmark/github-sts/blob/main/CHANGELOG.md) pour toutes les versions traversées, et l'[ancien changelog du chart](https://github.com/Depthmark/github-sts-helm/blob/main/charts/github-sts/CHANGELOG.md) pour les charts jusqu'à la version 0.2.2.
-2. Vérifiez [Compatibilité]({{< relref "/integrations/compatibility" >}}) pour les versions de serveur et d'action que vous exploitez.
+2. Lisez [Compatibilité]({{< relref "/integrations/compatibility" >}}) pour les incompatibilités connues.
 3. Comparez le rendu avec l'état du cluster.
 4. Confirmez que `pdb.enabled` est vrai et que `replicaCount` dépasse 1, pour que le déploiement progressif ne puisse pas interrompre le service.
 5. Mettez à niveau, puis lancez `helm test`.

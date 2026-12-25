@@ -436,7 +436,7 @@ bundles:
       certificate_oidc_issuer: https://token.actions.githubusercontent.com
 ```
 
-La version du serveur épinglée par l'`appVersion` de ce chart gère les bundles. La page [Compatibilité]({{< relref "/integrations/compatibility" >}}) liste les combinaisons vérifiées.
+La version du serveur épinglée par l'`appVersion` de ce chart gère les bundles.
 
 L'authentification au registre et la vérification cosign sont deux réglages distincts. `registry.auth` détermine si le pod peut récupérer un bundle. `cosign` détermine si un bundle récupéré est digne de confiance. Renseigner le premier ne renseigne pas le second, et un bundle tiré via une connexion authentifiée reste du code de politique non vérifié tant que les champs cosign ne sont pas en place.
 

@@ -92,7 +92,7 @@ make docs-check    # construction, parité de traduction, liens et ancres, stand
 - **Liens :** les liens internes et les ancres sont résolus contre le site construit, car Hugo valide la page cible d'un `relref` mais pas son fragment.
 - **Standard de rédaction :** pas de tiret cadratin ni demi-cadratin dans la prose, pas d'emphase non justifiée, pas de formulation générique produite par une IA.
 
-`docs/documentation-contract.md` fait autorité sur la structure, la terminologie, et la façon dont les dépôts satellites sont importés. Lisez-le avant toute restructuration.
+`docs/documentation-contract.md` fait autorité sur la structure, la terminologie, et la façon dont une page affiche une version. Lisez-le avant toute restructuration.
 
 ## Workflows GitHub Actions
 

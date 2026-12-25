@@ -268,7 +268,7 @@ The example baseline needs no change. If you run your own bundles, try each one 
 ## Pre-upgrade checklist
 
 1. Read the release notes for breaking changes.
-2. Check the [Compatibility]({{< relref "/integrations/compatibility" >}}) matrix for verified component combinations.
+2. Read [Compatibility]({{< relref "/integrations/compatibility" >}}) for the known incompatibilities.
 3. Test in a staging environment.
 4. Update trust policies if schema changes are required.
 5. Deploy with a canary or blue-green strategy.
