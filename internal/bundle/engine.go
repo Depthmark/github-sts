@@ -38,6 +38,11 @@ const (
 
 	controlImmutableIdentity  = "immutable_identity"
 	controlPermissionBoundary = "permission_boundary"
+
+	// evalTimeout bounds one bundle's evaluation of one exchange, so an endless
+	// rule cannot hold it open. Rules over local data take milliseconds, and
+	// 5 seconds leaves room under the server's 30-second write timeout.
+	evalTimeout = 5 * time.Second
 )
 
 // Metadata is the admitted contract declaration for a mandatory baseline.
@@ -139,14 +144,11 @@ func newEngine(ctx context.Context, tarball []byte, mandatory bool) (*Engine, er
 				mandatoryDecisionFound = true
 			} else {
 				query := "data." + pkg + ".decision"
-				pq, err := rego.New(
-					rego.Query(query),
-					rego.ParsedBundle("sts-org", &decisionBundle),
-				).PrepareForEval(ctx)
+				pq, err := prepareBundleQuery(ctx, &decisionBundle, pkg, query)
 				if err != nil {
-					return nil, fmt.Errorf("bundle engine: preparing query %q: %w", query, err)
+					return nil, err
 				}
-				decisionQueries = append(decisionQueries, preparedQuery{Package: pkg, Query: query, Prepared: pq})
+				decisionQueries = append(decisionQueries, pq)
 			}
 		}
 		if mandatory && pkg == mandatoryPackage && hasRule(mod, "metadata") {
@@ -154,14 +156,11 @@ func newEngine(ctx context.Context, tarball []byte, mandatory bool) (*Engine, er
 		}
 		if hasRule(mod, "inventory") {
 			query := "data." + pkg + ".inventory"
-			pq, err := rego.New(
-				rego.Query(query),
-				rego.ParsedBundle("sts-org", &b),
-			).PrepareForEval(ctx)
+			pq, err := prepareBundleQuery(ctx, &b, pkg, query)
 			if err != nil {
-				return nil, fmt.Errorf("bundle engine: preparing query %q: %w", query, err)
+				return nil, err
 			}
-			exceptionQueries = append(exceptionQueries, preparedQuery{Package: pkg, Query: query, Prepared: pq})
+			exceptionQueries = append(exceptionQueries, pq)
 		}
 	}
 	if mandatory {
@@ -211,6 +210,9 @@ func prepareBundleQuery(ctx context.Context, b *opabundle.Bundle, pkg, query str
 	pq, err := rego.New(
 		rego.Query(query),
 		rego.ParsedBundle("sts-org", b),
+		// By default a failing built-in is only undefined, so a deny rule that
+		// calls it does not fire.
+		rego.StrictBuiltinErrors(true),
 	).PrepareForEval(ctx)
 	if err != nil {
 		return preparedQuery{}, fmt.Errorf("bundle engine: preparing query %q: %w", query, err)
@@ -703,8 +705,13 @@ func objectField(parent map[string]any, field string) (map[string]any, bool) {
 
 // Eval runs the prepared query against the given input and returns the
 // composed decision. Missing or malformed decision documents are evaluation
-// faults so callers can distinguish policy denial from operational failure.
+// faults so callers can distinguish policy denial from operational failure, as
+// are a failing built-in and a rule that outlives evalTimeout. An error never
+// comes with Allow: true.
 func (e *Engine) Eval(ctx context.Context, input Input) (Decision, error) {
+	ctx, cancel := context.WithTimeout(ctx, evalTimeout)
+	defer cancel()
+
 	input.Authorization = &InputAuthorization{CrossOrgExceptions: e.activeCrossOrgExceptions(time.Now().UTC())}
 	e.mu.RLock()
 	queries := append([]preparedQuery(nil), e.decisions...)
@@ -714,6 +721,7 @@ func (e *Engine) Eval(ctx context.Context, input Input) (Decision, error) {
 	for _, q := range queries {
 		pd, err := evalPackageDecision(ctx, q, input)
 		if err != nil {
+			d.Allow = false
 			return d, err
 		}
 		d.Packages = append(d.Packages, pd)

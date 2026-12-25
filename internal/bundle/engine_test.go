@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -288,6 +289,34 @@ func TestEngine_MalformedDecisionIsEvaluationError(t *testing.T) {
 				t.Fatalf("Eval error = %v, want substring %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestEngine_ErrorNeverAllows counter-validates that a package that allowed
+// before another one faulted cannot leave an allow next to the error.
+func TestEngine_ErrorNeverAllows(t *testing.T) {
+	eng, err := NewEngine(context.Background(), buildTarball(t, map[string]string{
+		"/policies/allow.rego": "package sts.enterprise.allow\ndecision := {\"allow\": true}\n",
+		"/policies/fault.rego": `package sts.enterprise.fault
+default decision := {"allow": true}
+decision := {"allow": false} if time.parse_rfc3339_ns(input.request.identity) < time.now_ns()
+`,
+	}))
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	// Module order is not fixed, so put the allowing package first.
+	slices.SortFunc(eng.decisions, func(a, b preparedQuery) int { return strings.Compare(a.Package, b.Package) })
+
+	d, err := eng.Eval(context.Background(), Input{Request: InputRequest{Identity: "not-a-date"}})
+	if err == nil || !strings.Contains(err.Error(), "time.parse_rfc3339_ns") {
+		t.Fatalf("Eval error = %v, want the failing built-in", err)
+	}
+	if d.Allow {
+		t.Fatal("Eval returned Allow: true together with an error")
+	}
+	if len(d.Packages) != 1 || d.Packages[0].Package != "sts.enterprise.allow" {
+		t.Fatalf("packages = %+v, want the one that evaluated before the fault", d.Packages)
 	}
 }
 

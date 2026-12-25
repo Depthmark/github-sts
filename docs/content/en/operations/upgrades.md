@@ -246,6 +246,25 @@ A guard test (`internal/metrics/labels_test.go`) now fails the build if any metr
 3. A pod that exchanges a projected service account token, as `client.STSTokenProvider` does, sends the same token until the kubelet rotates it. After a refusal, fix the cause, then restart the pod or wait for the rotation.
 4. Deploy, then look for `jti_replay` in the audit log: right after a refusal of the same `jti`, it marks a caller that still repeats a refused token.
 
+## Migration: a bundle rule that fails refuses the exchange
+
+**A Rego rule that calls a failing built-in function, or a bundle that evaluates for more than 5 seconds, now refuses the exchange with `503 bundle_evaluation_failed`.** Before, the failing call was only undefined: a rule that denies past an expiry date did not fire when the date was malformed, and the caller got a token. No setting brings the old behavior back.
+
+The example baseline needs no change. If you run your own bundles, try each one before you upgrade.
+
+**Step-by-step migration:**
+
+1. Evaluate each decision in strict mode, with an `input.json` for each kind of exchange you serve, malformed values included:
+
+   ```bash
+   opa eval --strict-builtin-errors -b bundle.tar.gz -i input.json 'data.sts.enterprise.v1.decision'
+   ```
+
+   An `eval_builtin_error` and exit code `2` mean that a rule fails. `opa test` does not report it: the call stays undefined there, and the test can pass.
+2. Make the rule check the value before it calls the function, and deny when the value is malformed.
+3. Do the same for the `metadata` and `inventory` documents. A function that fails there, or in an admission probe of the mandatory baseline, prevents the initial installation of the bundle. A failed reload leaves the previous bundle in place.
+4. Deploy, then look for `bundle_evaluation_failed` in the audit log: `error_reason` names the function that failed, or says `context deadline exceeded` when the bundle ran past the limit.
+
 ## Pre-upgrade checklist
 
 1. Read the release notes for breaking changes.

@@ -233,6 +233,25 @@ Un test de garde (`internal/metrics/labels_test.go`) fait désormais échouer la
 3. Un pod qui échange un jeton de compte de service projeté, comme le fait `client.STSTokenProvider`, envoie le même jeton jusqu'à ce que le kubelet le renouvelle. Après un refus, corrigez la cause, puis redémarrez le pod ou attendez le renouvellement.
 4. Déployez, puis recherchez `jti_replay` dans le journal d'audit : juste après un refus du même `jti`, il signale un appelant qui répète encore un jeton refusé.
 
+## Migration : une règle de bundle qui échoue refuse l'échange
+
+**Une règle Rego qui appelle une fonction intégrée en échec, ou un bundle dont l'évaluation dépasse 5 secondes, refuse désormais l'échange avec `503 bundle_evaluation_failed`.** Auparavant, l'appel en échec était seulement indéfini : une règle qui refuse après une date d'expiration ne se déclenchait pas quand la date était mal formée, et l'appelant recevait un jeton. Aucun réglage ne rétablit l'ancien comportement.
+
+La base de référence d'exemple ne demande aucun changement. Si vous exécutez vos propres bundles, essayez chacun d'eux avant la mise à niveau.
+
+**Migration pas à pas :**
+
+1. Évaluez chaque décision en mode strict, avec un fichier `input.json` pour chaque type d'échange que vous servez, valeurs mal formées comprises :
+
+   ```bash
+   opa eval --strict-builtin-errors -b bundle.tar.gz -i input.json 'data.sts.enterprise.v1.decision'
+   ```
+
+   Une erreur `eval_builtin_error` et le code de sortie `2` signifient qu'une règle échoue. `opa test` ne le signale pas : l'appel y reste indéfini, et le test peut réussir.
+2. Faites vérifier la valeur par la règle avant l'appel de la fonction, et refusez quand la valeur est mal formée.
+3. Faites de même pour les documents `metadata` et `inventory`. Une fonction qui échoue là, ou dans une sonde d'admission de la base de référence obligatoire, empêche l'installation initiale du bundle. Un rechargement en échec laisse le bundle précédent en place.
+4. Déployez, puis recherchez `bundle_evaluation_failed` dans le journal d'audit : `error_reason` nomme la fonction en échec, ou indique `context deadline exceeded` quand le bundle a dépassé la limite.
+
 ## Liste de contrôle avant mise à niveau
 
 1. Lisez les notes de version pour les changements cassants.
