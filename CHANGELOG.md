@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.2](https://github.com/Depthmark/github-sts/compare/v0.2.1...v0.2.2) (2026-12-24)
+
+
+### 🐛 Bug Fixes
+
+* attach the archives before a release is published ([#166](https://github.com/Depthmark/github-sts/issues/166)) ([500e94e](https://github.com/Depthmark/github-sts/commit/500e94e3d33a723e6ebee2c49b441f3d0bdc79d9))
+* judge each caller's own spelling of a shared target ([#170](https://github.com/Depthmark/github-sts/issues/170)) ([dd1ea63](https://github.com/Depthmark/github-sts/commit/dd1ea63d4c1e0ef37f32f3a8c5c3e5b63569c58f))
+* use up an OIDC token on a final refusal ([#171](https://github.com/Depthmark/github-sts/issues/171)) ([f7e1364](https://github.com/Depthmark/github-sts/commit/f7e1364e99d69f49da3a3a945b32904f464d40e6))
+
 ## [0.2.1](https://github.com/Depthmark/github-sts/compare/v0.2.0...v0.2.1) (2026-12-24)
 
 
