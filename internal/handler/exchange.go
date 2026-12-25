@@ -28,6 +28,13 @@ import (
 // maxRequestBodyBytes limits POST request body size to 1 MB.
 const maxRequestBodyBytes = 1 << 20
 
+// ExchangeTimeout is when an exchange stops waiting for its dependencies and
+// answers. The server drops a connection it has not answered after its write
+// timeout: the caller would then lose a token already minted and audited as a
+// success, and its retry would be a replay. The gap leaves time to give the
+// OIDC token back and to send the answer.
+const ExchangeTimeout = 25 * time.Second
+
 // safeFieldPattern restricts scope/identity/app to safe characters to
 // prevent Prometheus label cardinality abuse.
 var safeFieldPattern = regexp.MustCompile(`^[a-zA-Z0-9._/\-]+$`)
@@ -215,7 +222,8 @@ func (h *ExchangeHandler) SetGitHubIssuers(issuers []oidc.GitHubIssuer) {
 // ServeHTTP handles the token exchange request.
 func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	requestCtx := r.Context()
+	requestCtx, cancel := context.WithDeadline(r.Context(), start.Add(ExchangeTimeout))
+	defer cancel()
 
 	traceID := traceIDFromContext(r)
 
@@ -480,8 +488,10 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// (ADR 0024).
 	//
 	// The exchange also outlives a caller that hangs up: its cancelled GitHub
-	// call would look like a 5xx and give the token back.
-	requestCtx = context.WithoutCancel(requestCtx)
+	// call would look like a 5xx and give the token back. WithoutCancel drops
+	// the deadline too, so it is set again.
+	requestCtx, cancel = context.WithDeadline(context.WithoutCancel(requestCtx), start.Add(ExchangeTimeout))
+	defer cancel()
 	answer := &statusRecorder{ResponseWriter: w}
 	w = answer
 	defer func() {
@@ -837,6 +847,11 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		bundleCtx, bundleSpan := startStage(requestCtx, "sts.bundle.evaluate")
 		decision, evalErr := h.bundleManager.Eval(bundleCtx, input)
+		// A rule can read its own cut-off http.send as a reason to deny. That
+		// is not a decision, and a 403 would use the OIDC token up.
+		if evalErr == nil {
+			evalErr = bundleCtx.Err()
+		}
 		if evalErr != nil {
 			endStage(bundleSpan, "", "bundle_evaluation_failed")
 		} else if decision.Allow {
@@ -1237,13 +1252,15 @@ func remoteIP(r *http.Request, trustForwarded bool) string {
 }
 
 // writeUpstreamError answers a failed GitHub call with 502. When GitHub was
-// rate limited or failing, it passes GitHub's wait on as Retry-After, so a
+// rate limited, failing or too slow, Retry-After says how long to wait, so a
 // client backs off instead of failing the job. The wait describes GitHub's
 // health or the App's quota, never a policy or a repository's contents.
 func writeUpstreamError(w http.ResponseWriter, r *http.Request, err error, traceID string) {
 	var mintErr *github.TokenMintError
 	if errors.As(err, &mintErr) && mintErr.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(mintErr.RetryAfter/time.Second)))
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		w.Header().Set("Retry-After", "10") // as after a GitHub 5xx
 	}
 	writeError(w, r, http.StatusBadGateway, ErrorResponse{Error: "upstream error", Code: CodeUpstream, TraceID: traceID})
 }

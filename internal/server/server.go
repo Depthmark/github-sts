@@ -53,6 +53,11 @@ const traceIDKey = handler.TraceIDKey
 const startupSignTimeout = 15 * time.Second
 
 const (
+	// writeTimeout is when the server drops a connection it has not answered,
+	// so a client that stops reading cannot hold one open.
+	// handler.ExchangeTimeout must stay below it.
+	writeTimeout = 30 * time.Second
+
 	// maxHeaderBytes bounds the request line and headers the server reads
 	// before any handler runs. Go's default is 1 MB, and the method and the
 	// path sit in that line: one 200 KB method took /metrics from 11 KB to
@@ -442,7 +447,7 @@ func newServer(cfg *config.Settings, slogger *slog.Logger, openKey keyOpener) (*
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    maxHeaderBytes,
 	}

@@ -316,6 +316,10 @@ func TestNew_WiresEndpointAuthentication(t *testing.T) {
 		}
 	})
 
+	if margin := srv.httpServer.WriteTimeout - handler.ExchangeTimeout; margin < 2*time.Second {
+		t.Errorf("an exchange ends %s before the server drops its connection, want at least 2s", margin)
+	}
+
 	for _, tt := range []struct {
 		name          string
 		path          string

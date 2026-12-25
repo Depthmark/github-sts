@@ -138,7 +138,7 @@ Les réponses d'erreur partagent cette forme :
 | `500` | `internal_error` | Problème côté serveur (backend de cache, mauvaise configuration de l'App). Consultez les journaux serveur au `trace_id`. |
 | `502` | `upstream_error` | Échec de la récupération de politique ou de l'émission du jeton GitHub. Consultez les journaux serveur au `trace_id`. |
 
-Une réponse `502` porte `Retry-After` en secondes lorsque GitHub a limité le débit de l'App ou a répondu par une erreur 5xx : attendez ce délai, puis réessayez. Après une limite de débit, la valeur est l'heure de réinitialisation donnée par GitHub, plafonnée à une heure ; après une erreur 5xx, elle vaut 10 secondes. Une réponse `502` sans `Retry-After` n'aboutira pas en réessayant tant qu'un opérateur n'a pas corrigé la cause.
+Une réponse `502` porte `Retry-After` en secondes lorsque GitHub a limité le débit de l'App, a répondu par une erreur 5xx ou n'a pas répondu à temps : attendez ce délai, puis réessayez. Après une limite de débit, la valeur est l'heure de réinitialisation donnée par GitHub, plafonnée à une heure ; après une erreur 5xx ou un délai dépassé, elle vaut 10 secondes. Une réponse `502` sans `Retry-After` n'aboutira pas en réessayant tant qu'un opérateur n'a pas corrigé la cause.
 
 Demandez un nouveau jeton OIDC après toute réponse `4xx`, et ne renvoyez le même qu'après une réponse `5xx`. Un jeton donne droit à une seule réponse définitive : répéter un jeton refusé ne coûte donc rien au quota GitHub de l'App.
 
@@ -149,6 +149,8 @@ Demandez un nouveau jeton OIDC après toute réponse `4xx`, et ne renvoyez le m�
 | `oidc_invalid`, `github_identity_invalid`, ou `audience_mismatch` face au `required_audience` du serveur | Refusé de nouveau avec le même `code`, sans appel à GitHub. |
 | `method_not_allowed` | Toujours utilisable : le serveur n'a jamais lu le jeton. |
 | Toute réponse `5xx` | Toujours utilisable : le serveur évalue de nouveau le jeton. |
+
+Donnez à votre client un délai d'attente supérieur à 25 secondes. C'est à ce moment que le serveur met fin à un échange retardé par une dépendance lente : il n'appelle plus GitHub, consigne l'échec dans le journal d'audit et répond par une erreur `5xx`, si bien que le même jeton OIDC reste utilisable.
 
 Le serveur termine un échange même si l'appelant se déconnecte avant la réponse : raccrocher ne rend donc pas le jeton. Un appelant dont le délai a expiré peut recevoir `409 replay_detected` s'il renvoie le même jeton : il doit en demander un nouveau.
 
