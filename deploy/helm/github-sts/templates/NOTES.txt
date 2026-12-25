@@ -1,0 +1,243 @@
+Thank you for installing {{ include "github-sts.fullname" . }}!
+
+{{- if .Values.ingress.enabled }}
+
+The application is accessible via Ingress on these paths only:
+{{- range .Values.ingress.hosts }}
+{{- $host := .host }}
+{{- range .paths }}
+  - http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host }}{{ .path }}
+{{- end }}
+{{- end }}
+
+{{- else if .Values.httproute.enabled }}
+
+The application is accessible via HTTPRoute on these paths only:
+{{- range .Values.httproute.hostnames }}
+{{- $host := . }}
+{{- range $.Values.httproute.paths }}
+  - {{ $host }}{{ .path }}
+{{- end }}
+{{- end }}
+
+{{- else if contains "NodePort" .Values.service.type }}
+
+Get the application URL by running:
+  export NODE_PORT=$(kubectl get --namespace {{ .Release.Namespace }} -o jsonpath="{.spec.ports[0].nodePort}" services {{ include "github-sts.fullname" . }})
+  export NODE_IP=$(kubectl get nodes --namespace {{ .Release.Namespace }} -o jsonpath="{.items[0].status.addresses[0].address}")
+  echo http://$NODE_IP:$NODE_PORT
+
+{{- else if contains "LoadBalancer" .Values.service.type }}
+
+Get the application URL by running:
+  NOTE: It may take a few minutes for the LoadBalancer IP to be available.
+  kubectl get --namespace {{ .Release.Namespace }} svc {{ include "github-sts.fullname" . }} -w
+
+{{- else if contains "ClusterIP" .Values.service.type }}
+
+Access the application via port-forward:
+  kubectl port-forward --namespace {{ .Release.Namespace }} svc/{{ include "github-sts.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  echo "Visit {{ include "github-sts.scheme" . }}://127.0.0.1:{{ .Values.service.port }}"
+
+{{- end }}
+
+{{- if not .Values.github.apps }}
+
+WARNING: No GitHub Apps configured!
+  Configure at least one app under github.apps with appId and existingSecret.
+  Example:
+    github:
+      apps:
+        default:
+          appId: "12345"
+          existingSecret: "my-github-app-credentials"
+{{- end }}
+
+{{- $maxPods := ternary .Values.autoscaling.maxReplicas .Values.replicaCount .Values.autoscaling.enabled | int }}
+{{- if and (eq .Values.jti.backend "memory") (gt $maxPods 1) }}
+
+WARNING: replay protection is per pod!
+  This release can run {{ $maxPods }} pods, and with jti.backend: memory each pod remembers
+  only the tokens it saw, so a stolen OIDC token can be used once per pod.
+  Choose one:
+    - jti.backend: redis, to share one record between pods, with the Redis URL in
+      GITHUBSTS_JTI_REDIS_URL from a Secret (extraEnv), or in jti.redisUrl only
+      if it has no password: that value is written to a ConfigMap
+    - replicaCount: 1 with autoscaling.enabled: false, to run a single pod
+{{- end }}
+
+{{- if include "github-sts.hasPooledApp" . }}
+
+App pools are configured:
+{{- range $appName, $app := .Values.github.apps }}
+{{- if $app.instances }}
+{{- $strategy := (($app.rotation | default dict).strategy) | default "round_robin" }}
+  - {{ $appName }}: {{ len $app.instances }} GitHub App instance(s), rotation
+    strategy "{{ $strategy }}"
+{{- if eq $strategy "rate_limit_aware" }}
+    A member whose installation is known to be below {{ (($app.rotation | default dict).minRemainingPct) | default 0 }}% remaining, or out
+    of requests, is tried after the others; each skip counts in
+    githubsts_app_pool_selection_total{outcome="skipped_rate_limited"}.
+{{- end }}
+{{- end }}
+{{- end }}
+  Every instance in a pool must be installed with identical permissions and
+  repository access. A mismatched instance surfaces only as intermittent 422s.
+  Requires a github-sts image that knows instances:, meaning 0.1.1 or later,
+  which is what this chart's appVersion pins. An older image rejects the key and
+  the pod CrashLoopBackOffs with "field instances not found in type
+  config.AppConfig". It does not fall back to the flat form.
+  Alert on githubsts_app_pool_exhausted_total: it fires when every instance in
+  a pool failed one request.
+{{- end }}
+
+{{- if include "github-sts.azureSignerEnabled" . }}
+
+App keys stay in Azure Key Vault: github-sts signs App JWTs there and holds no
+private key. It exchanges a projected ServiceAccount token for each cloud
+identity a key names, so no Azure secret exists.
+{{- $identities := include "github-sts.azureIdentities" . | fromYamlArray }}
+  Each identity needs a federated credential with:
+    issuer:   this cluster's service account issuer URL
+    subject:  system:serviceaccount:{{ .Release.Namespace }}:{{ include "github-sts.serviceAccountName" . }}
+    audience: api://AzureADTokenExchange
+  Identities:
+{{- range $identities }}
+    {{ .name }}: client ID {{ .clientId }}, tenant {{ .tenantId }}
+{{- end }}
+  Each identity needs the sign permission on its own keys and nothing else,
+  each key's vault must be in its identity's tenant, and the vault firewall
+  must admit the address the pod calls from. github-sts signs a first App JWT
+  at startup and refuses to start when a key cannot sign, so a wrong role,
+  key, tenant or federated credential shows in the pod log, not in a failed
+  exchange:
+    kubectl logs -n {{ .Release.Namespace }} deploy/{{ include "github-sts.fullname" . }}
+  Requires a github-sts image that knows cloud_identities, meaning 0.1.3 or
+  later. An older image rejects the keys and the pod CrashLoopBackOffs with
+  "field signer not found in type config.AppConfig".
+{{- if .Values.networkPolicy.native.enabled }}
+
+  WARNING: the native NetworkPolicy cannot match hostnames. Add the vault's
+  addresses and Microsoft Entra ID's (login.microsoftonline.com) to
+  networkPolicy.native.cidrs, or the pod cannot sign and never becomes ready.
+{{- end }}
+{{- end }}
+
+{{- with include "github-sts.vaultIdentities" . | fromYamlArray }}
+
+App keys stay in Vault Transit: github-sts signs App JWTs there and holds no
+private key. It logs in to Vault with a ServiceAccount token projected for each
+cloud identity a key names, so no Vault token is configured anywhere.
+  Each identity's Kubernetes auth role needs:
+    bound_service_account_names:      {{ include "github-sts.serviceAccountName" $ }}
+    bound_service_account_namespaces: {{ $.Release.Namespace }}
+    a policy that allows update on the sign paths below, and nothing else
+  Identities:
+{{- range . }}
+    {{ .name }}: role {{ .role }} at auth/{{ .authMount }} of {{ .address }}, audience {{ .audience }}
+{{- range .signPaths }}
+      {{ . }}
+{{- end }}
+{{- end }}
+  github-sts signs a first App JWT at startup and refuses to start when a key
+  cannot sign, so a wrong role, audience, policy or certificate authority shows
+  in the pod log, not in a failed exchange:
+    kubectl logs -n {{ $.Release.Namespace }} deploy/{{ include "github-sts.fullname" $ }}
+  Requires a github-sts image that knows the vault identity, meaning {{ include "github-sts.vaultMinVersion" $ }} or
+  later. An older image rejects the key and the pod CrashLoopBackOffs with
+  "field vault not found in type config.CloudIdentityConfig".
+{{- if $.Values.networkPolicy.native.enabled }}
+
+  WARNING: the native NetworkPolicy cannot match hostnames, and
+  networkPolicy.native.cidrs opens port 443 only. Allow Vault's address and port
+  in networkPolicy.native.extraEgress, or the pod cannot sign and never becomes
+  ready.
+{{- end }}
+{{- if $.Values.networkPolicy.cilium.enabled }}
+
+  WARNING: Cilium matches a Vault that runs in this cluster by its pods, never by
+  its hostname, even behind a Cilium gateway. For such a Vault, add a toEndpoints
+  rule that names its pods to networkPolicy.cilium.extraEgress, or the pod cannot
+  sign and never becomes ready.
+{{- end }}
+{{- end }}
+
+{{- if .Values.serviceMonitor.enabled }}
+
+Prometheus ServiceMonitor is enabled. Metrics will be scraped from {{ .Values.serviceMonitor.path }}.
+{{- end }}
+
+{{- if .Values.podMonitor.enabled }}
+
+Prometheus PodMonitor is enabled. Metrics will be scraped from {{ .Values.podMonitor.path }}.
+{{- end }}
+
+{{- if .Values.tracing.enabled }}
+
+Tracing is enabled: exporting OTLP over {{ .Values.tracing.protocol | default "grpc" }} to
+{{ include "github-sts.tracingEndpoint" . }}{{ if .Values.tracing.insecure }} (plaintext){{ end }},
+head sample ratio {{ .Values.tracing.sampleRatio }}.
+  Confirm the exporter started:
+    kubectl logs -n {{ .Release.Namespace }} deploy/{{ include "github-sts.fullname" . }} | grep "tracing enabled"
+  Probe and scrape paths are not traced, so drive one /sts/exchange before
+  expecting anything in the collector.
+{{- if or .Values.networkPolicy.native.enabled .Values.networkPolicy.cilium.enabled }}
+
+  WARNING: a NetworkPolicy is rendered for this release and egress is
+  default-deny, so spans will be dropped with no error anywhere until you allow
+  egress to the collector. The chart cannot derive the rule — a DNS name does
+  not tell it the collector's pod labels. Add one under
+{{- if .Values.networkPolicy.native.enabled }}
+    networkPolicy.native.extraEgress:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: observability
+        ports:
+          - port: {{ ternary 4318 4317 (hasPrefix "http" (.Values.tracing.protocol | default "grpc" | toString | lower)) }}
+            protocol: TCP
+{{- end }}
+{{- if .Values.networkPolicy.cilium.enabled }}
+    networkPolicy.cilium.extraEgress:
+      - toEndpoints:
+          - matchLabels:
+              io.kubernetes.pod.namespace: observability
+        toPorts:
+          - ports:
+              - port: "{{ ternary 4318 4317 (hasPrefix "http" (.Values.tracing.protocol | default "grpc" | toString | lower)) }}"
+                protocol: TCP
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- if .Values.tls.enabled }}
+
+TLS is terminated by github-sts itself on port {{ .Values.service.targetPort }}, using the
+certificate in Secret "{{ .Values.tls.existingSecret }}" mounted at {{ .Values.tls.mountPath }}.
+{{- if not .Values.tls.reloadInterval }}
+  Certificate rotation requires a pod restart. Set tls.reloadInterval (e.g. "1h")
+  to pick up renewals in place.
+{{- end }}
+{{- if .Values.ingress.enabled }}
+  NOTE: your Ingress controller now talks HTTPS to the backend. Add the
+  controller-specific annotation, e.g. for ingress-nginx:
+    ingress.annotations."nginx\.ingress\.kubernetes\.io/backend-protocol"=HTTPS
+{{- end }}
+{{- if .Values.httproute.enabled }}
+  NOTE: your Gateway now talks HTTPS to the backend. Gateway API needs a
+  BackendTLSPolicy targeting Service/{{ include "github-sts.fullname" . }} for this to work.
+{{- end }}
+{{- if include "github-sts.mtlsEnabled" . }}
+
+Client certificates are REQUIRED (mTLS) on every endpoint, /health, /ready and
+/metrics included:
+  - kubelet probes were switched to tcpSocket, so they no longer verify that
+    /ready returns 200 — only that the port accepts connections.
+  - the "helm test" hook pods are not rendered; they cannot present a client
+    certificate.
+{{- if or .Values.serviceMonitor.enabled .Values.podMonitor.enabled }}
+  - Prometheus needs client credentials in serviceMonitor.tlsConfig /
+    podMonitor.tlsConfig or scrapes will fail the handshake.
+{{- end }}
+{{- end }}
+{{- end }}

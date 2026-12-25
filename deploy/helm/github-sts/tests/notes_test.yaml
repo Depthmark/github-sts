@@ -1,0 +1,70 @@
+suite: Install notes
+templates:
+  - NOTES.txt
+release:
+  name: test
+  namespace: github-sts
+tests:
+  - it: should list each cloud identity and the rules a key must meet to sign
+    set:
+      cloudIdentities:
+        vault-one:
+          azure:
+            clientId: "00000000-0000-0000-0000-000000000001"
+            tenantId: "00000000-0000-0000-0000-000000000003"
+      github.apps:
+        default:
+          appId: 12345
+          signer:
+            cloudIdentity: vault-one
+            keyId: "https://stsexample.vault.azure.net/keys/github-app-default"
+    asserts:
+      - matchRegexRaw:
+          pattern: "subject:  system:serviceaccount:github-sts:test-github-sts"
+      - matchRegexRaw:
+          pattern: "vault-one: client ID 00000000-0000-0000-0000-000000000001, tenant 00000000-0000-0000-0000-000000000003"
+      - matchRegexRaw:
+          pattern: "each key's vault must be in its identity's tenant"
+
+  - it: should say nothing about cloud identities for a release on Secrets
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "github-app-default-credentials"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "federated credential|cloud identity"
+
+  - it: should warn that a token can be used once per pod with default values
+    asserts:
+      - matchRegexRaw:
+          pattern: "can run 2 pods(.|\n)*can be used once per pod"
+      - matchRegexRaw:
+          pattern: "jti\\.backend: redis(.|\n)*GITHUBSTS_JTI_REDIS_URL from a Secret(.|\n)*jti\\.redisUrl only\\s+if it has no password"
+      - matchRegexRaw:
+          pattern: "replicaCount: 1"
+
+  - it: should warn about replay when only the autoscaler can add pods
+    set:
+      replicaCount: 1
+      autoscaling.enabled: true
+      autoscaling.maxReplicas: 3
+    asserts:
+      - matchRegexRaw:
+          pattern: "can run 3 pods(.|\n)*can be used once per pod"
+
+  - it: should not warn about replay with Redis
+    set:
+      jti.backend: redis
+      jti.redisUrl: "redis://redis:6379/0"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "once per pod"
+
+  - it: should not warn about replay with one pod and no autoscaler
+    set:
+      replicaCount: 1
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "once per pod"

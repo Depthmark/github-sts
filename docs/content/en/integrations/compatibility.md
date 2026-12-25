@@ -5,11 +5,11 @@ weight: 4
 translationKey: compatibility
 ---
 
-This page documents verified combinations of github-sts, github-sts-helm, and github-sts-action releases.
+This page documents verified combinations of github-sts, its Helm chart, and github-sts-action releases.
 
 ## Verified combinations
 
-| github-sts | github-sts-helm | github-sts-action | End-to-end test | Status |
+| github-sts | Helm chart | github-sts-action | End-to-end test | Status |
 |---|---|---|---|---|
 | `v0.0.3` | `v0.1.0` | `v0.2.0` | Pending | **Supported** |
 
@@ -19,9 +19,9 @@ Rows marked **Pending** are expected to work based on API compatibility but have
 
 ## Component compatibility
 
-### github-sts ↔ github-sts-helm
+### github-sts ↔ Helm chart
 
-The Helm chart version tracks a compatible github-sts image tag. Check the chart's `appVersion` field in `Chart.yaml`.
+The chart is released with the server: chart {{< version >}} deploys github-sts {{< version >}}. See [Versioning]({{< relref "/integrations/helm-chart/versioning" >}}) for charts up to 0.1.3.
 
 ### github-sts ↔ github-sts-action
 
@@ -80,7 +80,7 @@ If discovery is denied while the pull succeeds, verification fails with
 
 ### Health authentication and the Helm chart
 
-The current `github-sts-helm` chart does not yet support an authenticated
+The current Helm chart does not yet support an authenticated
 `/health`. Its HTTP liveness probe and its chart test hook call `/health`
 without a Bearer token, so enabling health authentication returns `401`,
 fails the liveness probe, and fails the test hook. Do not set
@@ -108,10 +108,10 @@ The cross-repository integration test performs:
 6. Verify audience mismatch rejection
 7. Verify job-end token revocation
 
-Results are published in the [github-sts-helm](https://github.com/Depthmark/github-sts-helm) and [github-sts-action](https://github.com/Depthmark/github-sts-action) repositories.
+Results are published in the [github-sts](https://github.com/Depthmark/github-sts) and [github-sts-action](https://github.com/Depthmark/github-sts-action) repositories.
 
 ## Ecosystem links
 
-- **github-sts Helm chart:** <https://github.com/Depthmark/github-sts-helm>
+- **github-sts Helm chart:** <https://github.com/Depthmark/github-sts/tree/main/deploy/helm/github-sts>
 - **github-sts Action documentation:** [GitHub Action]({{< relref "/integrations/github-action" >}}) (published in this site from the action repository)
 - **github-sts Action marketplace:** <https://github.com/marketplace/actions/github-sts>

@@ -1,18 +1,24 @@
 # Documentation Contract
 
-Version: 2.2.0
-Last updated: 2026-08-25
+Version: 3.0.0
+Last updated: 2026-12-25
 
 This contract defines the shared documentation standards for the github-sts ecosystem:
-**github-sts**, **github-sts-helm**, and **github-sts-action**.
+**github-sts**, which holds the server and its Helm chart, and **github-sts-action**.
 
 ## Repository Roles
 
 There is one published site. `Depthmark/github-sts` is the **site repository**:
 it owns `hugo.yaml`, the theme, the layouts, the navigation, the deploy
-workflow, and the domain. `github-sts-helm` and `github-sts-action` are
-**satellites**: each owns the words for its own component and ships them as a
-content-only Hugo module that the site repository mounts.
+workflow, and the domain. `github-sts-action` is a **satellite**: it owns the
+words for its own component and ships them as a content-only Hugo module that
+the site repository mounts.
+
+The Helm chart is not a satellite. It lives in this repository, in
+`deploy/helm/github-sts`, and its pages in
+`docs/content/{en,fr}/integrations/helm-chart/`. A pull request that adds,
+renames, or removes a chart value or template updates `values.md` or
+`resources.md` in both languages, and runs `make -C deploy/helm helm-docs schema`.
 
 A satellite has no `hugo.yaml`, no theme, no layouts, and no site of its own.
 Its `docs/` directory is a Go module containing `content/en/` and `content/fr/`
@@ -23,8 +29,7 @@ that component's release cycle.
 
 | Repository | Role | Owns | Published at |
 |---|---|---|---|
-| `Depthmark/github-sts` | Site | Server API, configuration, trust-policy contract, OIDC validation, security model, compatibility matrix, end-to-end guides, and the site itself | The whole site |
-| `Depthmark/github-sts-helm` | Satellite | Helm chart values, rendered Kubernetes resources, chart upgrade notes, OCI package installation, and chart release notes | Mounted under `/integrations/helm-chart/` |
+| `Depthmark/github-sts` | Site | Server API, configuration, trust-policy contract, OIDC validation, security model, Helm chart, compatibility matrix, end-to-end guides, and the site itself | The whole site |
 | `Depthmark/github-sts-action` | Satellite | Action inputs and outputs, job lifecycle, Action errors, workflow usage, and Action versioning | Mounted under `/integrations/github-action/` |
 
 Satellite documentation is mounted under **Integrations** because each satellite
@@ -301,7 +306,8 @@ All documentation examples must follow these rules:
 ## Validation Rules
 
 Every documentation pull request must pass `make docs-check`, which the
-`docs-check.yml` workflow runs on every pull request touching `docs/**`:
+`docs-check.yml` workflow runs on every pull request touching `docs/**` or
+`deploy/helm/**`:
 
 1. **Build:** Hugo Extended at the version in `docs/.hugo-version`, with
    `--panicOnWarning` and the production `baseURL`, so a green check cannot
@@ -315,11 +321,13 @@ Every documentation pull request must pass `make docs-check`, which the
    fragment, so anchors are checked separately.
 4. **Writing standard:** `docs/scripts/check-style.py` for the mechanical rules
    in `.agents/standards/WRITING_STANDARD.md`.
+5. **Chart parity:** `docs/scripts/check-chart-docs.js`. Every chart value and
+   every template appears in `values.md` and `resources.md`, in both languages.
 
 Two rules are still enforced by review rather than by a script:
 
-5. **Secret scanning:** No real private keys, tokens, passwords, or production endpoints.
-6. **Integration example checks:** Helm chart and Action versions referenced in examples match the compatibility matrix.
+6. **Secret scanning:** No real private keys, tokens, passwords, or production endpoints.
+7. **Integration example checks:** Helm chart and Action versions referenced in examples match the compatibility matrix.
 
 Satellite content is validated in the site repository, because that is the only
 place it renders. A satellite cannot check its own links: half of them point at
@@ -338,10 +346,9 @@ with a real check, not a formality.
 
 This contract is the authoritative version in `Depthmark/github-sts/docs/documentation-contract.md`. It is copied to:
 
-- `Depthmark/github-sts-helm/docs/documentation-contract.md`
 - `Depthmark/github-sts-action/docs/documentation-contract.md`
 
-Copies must record the source contract version and the synchronization date:
+The copy must record the source contract version and the synchronization date:
 
 ```markdown
 Synchronized from: Depthmark/github-sts v{version}
@@ -350,11 +357,17 @@ Synchronized on: {date}
 
 > **Re-sync required.** Version 2.0.0 changes the repository roles: the
 > satellites are now content-only modules mounted into this site rather than
-> separate sites. Both copies are still at 1.0.0 and describe the previous
+> separate sites. The copy is still at 1.0.0 and describes the previous
 > arrangement, including a `hugo.yaml` and a deploy workflow that satellites
-> must no longer have. Re-sync both before the next satellite release.
+> must no longer have. Re-sync it before the next satellite release.
 
 ## Changelog
+
+### 3.0.0 (2026-12-25)
+
+- The Helm chart and its pages live in this repository, so `github-sts-helm` is
+  no longer a satellite and has no pin to move. `github-sts-action` is the only
+  satellite left.
 
 ### 2.2.0 (2026-08-25)
 

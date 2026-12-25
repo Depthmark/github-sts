@@ -6,7 +6,7 @@ translationKey: kubernetes
 translationStatus: pending-review
 ---
 
-Un chart Helm est maintenu dans le dépôt [github-sts-helm](https://github.com/Depthmark/github-sts-helm). Pour installer le chart, voir [Installation du chart Helm]({{< relref "/integrations/helm-chart/installation" >}}). Cette page couvre le comportement de github-sts une fois en service dans un cluster : sondes, montage de secrets, terminaison TLS et cache multi-réplicas.
+Le chart Helm est maintenu avec le serveur, dans [`deploy/helm/github-sts`](https://github.com/Depthmark/github-sts/tree/main/deploy/helm/github-sts). Pour l'installer, voir [Installation du chart Helm]({{< relref "/integrations/helm-chart/installation" >}}). Cette page couvre le comportement de github-sts une fois en service dans un cluster : sondes, montage de secrets, terminaison TLS et cache multi-réplicas.
 
 ## Sondes
 
@@ -17,7 +17,7 @@ Un chart Helm est maintenu dans le dépôt [github-sts-helm](https://github.com/
 
 `/ready` renvoie `200` avec `{"ready":true}` une fois que le serveur est en service et `503` avec `{"ready":false}` tant qu'il ne l'est pas. Utilisez-le pour les sondes de préparation Kubernetes et les vérifications de santé des équilibreurs de charge.
 
-Le chart `github-sts-helm` actuel utilise une sonde HTTP de vivacité
+Le chart Helm actuel utilise une sonde HTTP de vivacité
 `/health` sans authentification. N'activez pas l'authentification de santé avec
 cette sonde. Un déploiement compatible doit injecter
 `GITHUBSTS_HEALTH_AUTH_TOKEN` depuis un Secret Kubernetes et utiliser une sonde
@@ -99,4 +99,4 @@ L'exécution de plus d'un réplica change le comportement de deux éléments :
 - **Cache des politiques de confiance.** Par instance, TTL `60s`. Les instances peuvent brièvement servir des politiques différentes après une modification de `.sts.yaml`.
 - **Sondes.** Chaque réplica sert son propre point de terminaison `/ready`.
 
-Consultez le dépôt [github-sts-helm](https://github.com/Depthmark/github-sts-helm) pour la référence complète des valeurs.
+Consultez la [référence des valeurs]({{< relref "/integrations/helm-chart/values" >}}) pour chaque valeur du chart.

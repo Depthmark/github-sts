@@ -15,6 +15,7 @@ on:
   pull_request:
     paths:
       - docs/**
+      - deploy/helm/**
       - Makefile
       - .github/workflows/docs-check.yml
   workflow_dispatch:
@@ -57,6 +58,11 @@ jobs:
           go-version-file: docs/go.mod
           cache-dependency-path: docs/go.sum
 
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
       # ubuntu-slim carries a minimal toolset and does not ship build-essential,
       # so make is not guaranteed to be present.
       - name: Ensure make
@@ -68,8 +74,9 @@ jobs:
 
       # Every gate, in the order the Makefile defines them: the satellite pin
       # guard, the Hugo build with --panicOnWarning and the production baseURL,
-      # translation parity, links and anchors, and the writing standard. Each
-      # exits non-zero on failure, so the target is the contract, not a report.
+      # translation parity, links and anchors, the writing standard, and the chart
+      # pages against the Helm chart. Each exits non-zero on failure, so the
+      # target is the contract, not a report.
       #
       # GOFLAGS=-mod=readonly stops Go inventing a require entry for an import
       # docs/go.mod does not pin. The guard catches that case first and says

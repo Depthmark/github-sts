@@ -5,7 +5,7 @@ weight: 2
 translationKey: kubernetes
 ---
 
-A Helm chart is maintained in the [github-sts-helm](https://github.com/Depthmark/github-sts-helm) repository. For installing the chart, see [Helm chart installation]({{< relref "/integrations/helm-chart/installation" >}}). This page covers how github-sts behaves once it is running in a cluster: probes, secret mounting, TLS termination, and multi-replica caching.
+The Helm chart is maintained with the server, in [`deploy/helm/github-sts`](https://github.com/Depthmark/github-sts/tree/main/deploy/helm/github-sts). To install it, see [Helm chart installation]({{< relref "/integrations/helm-chart/installation" >}}). This page covers how github-sts behaves once it is running in a cluster: probes, secret mounting, TLS termination, and multi-replica caching.
 
 ## Probes
 
@@ -16,7 +16,7 @@ A Helm chart is maintained in the [github-sts-helm](https://github.com/Depthmark
 
 `/ready` returns `200` with `{"ready":true}` once the server is serving and `503` with `{"ready":false}` while it is not. Use it for Kubernetes readiness probes and load balancer health checks.
 
-The current `github-sts-helm` chart uses an unauthenticated HTTP `/health`
+The current Helm chart uses an unauthenticated HTTP `/health`
 liveness probe. Do not enable health authentication with that probe. A
 compatible deployment must inject `GITHUBSTS_HEALTH_AUTH_TOKEN` from a
 Kubernetes Secret and use a TCP liveness probe, or provide equivalent custom
@@ -97,4 +97,4 @@ Running more than one replica changes how two things behave:
 - **Trust policy cache.** Per-instance, TTL `60s`. Instances may briefly serve different policies after a `.sts.yaml` change.
 - **Probes.** Each replica serves its own `/ready` endpoint.
 
-See the [github-sts-helm](https://github.com/Depthmark/github-sts-helm) repository for the complete values reference.
+See the [Values Reference]({{< relref "/integrations/helm-chart/values" >}}) for every chart value.

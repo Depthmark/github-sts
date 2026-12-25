@@ -3,7 +3,7 @@
         ci act act-actions hooks validate-examples validate-repository-policies \
         check-skills \
         docs-serve docs-build docs-check docs-links docs-style docs-translate \
-        docs-hugo-version docs-satellites docs-schema check-github-permissions
+        docs-hugo-version docs-satellites docs-schema docs-chart check-github-permissions
 
 SCHEMA       ?= internal/policy/yaml/schema_v1.json
 # Where the published copy of the schema is staged for the documentation site.
@@ -21,24 +21,20 @@ HUGO_SOURCE ?= docs
 # deploy, so the mismatch is worth surfacing early.
 HUGO_VERSION := $(shell cat docs/.hugo-version 2>/dev/null)
 
-# Satellite documentation is imported, not copied, and pinned to a release tag.
-# To build against a local checkout of a satellite before its tag exists, or to
-# test unreleased edits, point these at that repository's ROOT:
+# The Action's documentation is imported, not copied, and pinned to a release
+# tag. To build against a local checkout before its tag exists, or to test
+# unreleased edits, point this at that repository's ROOT:
 #
 #   make docs-check ACTION_DOCS=../github-sts-action
-#   make docs-check HELM_DOCS=../github-sts-helm
-#   make docs-check ACTION_DOCS=... HELM_DOCS=...     (both at once)
 #
 # The Hugo module is the satellite repository itself, not its docs/ directory,
-# so these take the repo root. Pointing one at .../docs would mount nothing,
+# so this takes the repo root. Pointing it at .../docs would mount nothing,
 # silently; docs-satellites checks for that below.
 #
 # Never commit a branch import to docs/go.mod; see documentation-contract.md.
 ACTION_DOCS ?=
-HELM_DOCS ?=
 
 ACTION_MODULE := github.com/Depthmark/github-sts-action
-HELM_MODULE   := github.com/Depthmark/github-sts-helm
 
 # Each satellite with a local checkout contributes one "module -> path" pair and
 # is exempted from the pin guard. Hugo takes the pairs comma separated.
@@ -49,11 +45,6 @@ ifneq ($(strip $(ACTION_DOCS)),)
 SATELLITE_REPLACEMENTS := $(SATELLITE_REPLACEMENTS),$(ACTION_MODULE) -> $(abspath $(ACTION_DOCS))
 SATELLITE_REPLACED := $(SATELLITE_REPLACED) $(ACTION_MODULE)
 SATELLITE_CHECKOUTS := $(SATELLITE_CHECKOUTS) $(ACTION_MODULE):$(abspath $(ACTION_DOCS))
-endif
-ifneq ($(strip $(HELM_DOCS)),)
-SATELLITE_REPLACEMENTS := $(SATELLITE_REPLACEMENTS),$(HELM_MODULE) -> $(abspath $(HELM_DOCS))
-SATELLITE_REPLACED := $(SATELLITE_REPLACED) $(HELM_MODULE)
-SATELLITE_CHECKOUTS := $(SATELLITE_CHECKOUTS) $(HELM_MODULE):$(abspath $(HELM_DOCS))
 endif
 
 ifneq ($(strip $(SATELLITE_REPLACEMENTS)),)
@@ -208,10 +199,7 @@ docs-satellites:
 	@for m in $$(grep -oE 'path: (github\.com/Depthmark/[a-z-]+)' docs/hugo.yaml | awk '{print $$2}' | sort -u); do \
 	  case " $(SATELLITE_REPLACED) " in *" $$m "*) continue;; esac; \
 	  if grep -q "$$m " docs/go.mod; then continue; fi; \
-	  case "$$m" in \
-	    *github-sts-helm*) var=HELM_DOCS; repo=github-sts-helm;; \
-	    *) var=ACTION_DOCS; repo=github-sts-action;; \
-	  esac; \
+	  var=ACTION_DOCS; repo=github-sts-action; \
 	  dir=""; \
 	  for c in "../$$repo" "../../$$repo" "../../$$repo-worktree"/*/ "../../../$$repo"; do \
 	    if [ -f "$$c/go.mod" ] && grep -q "^module $$m$$" "$$c/go.mod" 2>/dev/null; then \
@@ -265,6 +253,7 @@ docs-check: docs-build
 	python3 docs/scripts/check-translations.py
 	python3 docs/scripts/check-links.py --base docs/public --base-path /github-sts
 	python3 docs/scripts/check-style.py
+	node docs/scripts/check-chart-docs.js
 
 # Validate links and anchors in the generated site
 docs-links: docs-build
@@ -273,6 +262,10 @@ docs-links: docs-build
 # Check the mechanical rules in .agents/standards/WRITING_STANDARD.md
 docs-style:
 	python3 docs/scripts/check-style.py
+
+# Check that the chart pages list every value and template of the Helm chart
+docs-chart:
+	node docs/scripts/check-chart-docs.js
 
 # Run the translation tool locally. The tool itself is not in the repository:
 # French translation is a review task, not a generation step.

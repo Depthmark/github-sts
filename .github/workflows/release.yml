@@ -1,8 +1,9 @@
 ---
 name: Release
 
-# release-please pushes the tag and leaves the release as a draft. The Go job
-# uploads the archives to that draft, then publishes it.
+# release-please pushes the tag and leaves the release as a draft. The image is
+# published first, then the chart that names it. The Go job comes last: it uploads
+# the archives to the draft, then publishes it. A failure leaves it a draft.
 on:
   push:
     tags: ['v*']
@@ -86,31 +87,19 @@ jobs:
     permissions:
       contents: read
 
-  # ───────────────────────────────────────────────────────────────────────────
-  # Build the github-sts archives with GoReleaser, sign the checksum file with
-  # cosign, and attach SLSA provenance covering every artifact listed in that
-  # checksum file.
-  # ───────────────────────────────────────────────────────────────────────────
-  go:
-    name: Go
-    needs: [preflight, ci-go, ci-schema]
-    uses: Depthmark/reusable-workflows/.github/workflows/go-release.yml@9e48100b350978920f74c2bc287ed77691d15da5 # v1.4.2
-    with:
-      tag_name: ${{ needs.preflight.outputs.tag_name }}
-      install-cosign: true
-      attest: true
+  ci-helm:
+    name: CI Gate (Helm)
+    needs: [preflight]
+    uses: ./.github/workflows/ci-helm.yml
     permissions:
-      contents: write # Upload archives to the existing GitHub release.
-      id-token: write # Obtain short-lived Sigstore signing certificates.
-      attestations: write # Persist provenance for the release archives.
-      artifact-metadata: write # Link attestations to the org artifact inventory.
+      contents: read
 
   # ───────────────────────────────────────────────────────────────────────────
   # Build, push, sign, and attest the container image.
   # ───────────────────────────────────────────────────────────────────────────
   docker:
     name: Docker
-    needs: [preflight, ci-go, ci-schema]
+    needs: [preflight, ci-go, ci-schema, ci-helm]
     if: needs.preflight.outputs.publish_docker == 'true'
     uses: Depthmark/reusable-workflows/.github/workflows/docker-build-push.yml@9e48100b350978920f74c2bc287ed77691d15da5 # v1.4.2
     with:
@@ -123,3 +112,45 @@ jobs:
       id-token: write # Obtain a short-lived identity for image signing.
       attestations: write # Persist SLSA build provenance for the image.
       artifact-metadata: write # Record the published OCI artifact.
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Push, sign, and attest the Helm chart, after the image its appVersion names,
+  # and attach it to the draft release.
+  # ───────────────────────────────────────────────────────────────────────────
+  helm:
+    name: Helm
+    needs: [preflight, docker]
+    uses: Depthmark/reusable-workflows/.github/workflows/helm-package-push.yml@9e48100b350978920f74c2bc287ed77691d15da5 # v1.4.2
+    with:
+      tag_name: ${{ needs.preflight.outputs.tag_name }}
+      chart-dir: deploy/helm/github-sts
+      sign: true
+      attest: true
+    permissions:
+      contents: write # Attach the chart to the draft release.
+      packages: write # Publish the chart to GHCR.
+      id-token: write # Obtain a short-lived identity for chart signing.
+      attestations: write # Persist SLSA build provenance for the chart.
+      artifact-metadata: write # Record the published OCI artifact.
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Build the github-sts archives with GoReleaser, sign the checksum file with
+  # cosign, and attach SLSA provenance covering every artifact listed in that
+  # checksum file. Publishes the draft release, so it runs after the image and the
+  # chart. Both are skipped for a tag that is not the newest stable one, and the
+  # archives are still built then.
+  # ───────────────────────────────────────────────────────────────────────────
+  go:
+    name: Go
+    needs: [preflight, ci-go, ci-schema, ci-helm, docker, helm]
+    if: ${{ !failure() && !cancelled() }}
+    uses: Depthmark/reusable-workflows/.github/workflows/go-release.yml@9e48100b350978920f74c2bc287ed77691d15da5 # v1.4.2
+    with:
+      tag_name: ${{ needs.preflight.outputs.tag_name }}
+      install-cosign: true
+      attest: true
+    permissions:
+      contents: write # Upload archives to the existing GitHub release.
+      id-token: write # Obtain short-lived Sigstore signing certificates.
+      attestations: write # Persist provenance for the release archives.
+      artifact-metadata: write # Link attestations to the org artifact inventory.

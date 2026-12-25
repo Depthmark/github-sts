@@ -1,0 +1,53 @@
+---
+name: CI (Helm)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'deploy/helm/**'
+      - '.github/workflows/ci-helm.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/helm/**'
+      - '.github/workflows/ci-helm.yml'
+  workflow_call: {}
+
+concurrency:
+  group: ci-helm-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  chart:
+    name: Chart
+    uses: Depthmark/reusable-workflows/.github/workflows/ci-helm.yml@9e48100b350978920f74c2bc287ed77691d15da5 # v1.4.2
+    permissions:
+      contents: read
+    with:
+      chart-dir: deploy/helm/github-sts
+      # It compares READMEs only under charts/ and helm/, so a stale one here
+      # would pass. The generated job checks it.
+      run-helm-docs: false
+
+  generated:
+    name: Generated files
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: values.schema.json and README.md match values.yaml
+        run: make -C deploy/helm schema-check helm-docs-check

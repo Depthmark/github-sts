@@ -6,11 +6,11 @@ translationKey: compatibility
 translationStatus: pending-review
 ---
 
-Cette page documente les combinaisons vérifiées des versions de github-sts, github-sts-helm et github-sts-action.
+Cette page documente les combinaisons vérifiées des versions de github-sts, de son chart Helm et de github-sts-action.
 
 ## Combinaisons vérifiées
 
-| github-sts | github-sts-helm | github-sts-action | Test de bout en bout | Statut |
+| github-sts | Chart Helm | github-sts-action | Test de bout en bout | Statut |
 |---|---|---|---|---|
 | `v0.0.3` | `v0.1.0` | `v0.2.0` | En attente | **Pris en charge** |
 
@@ -20,9 +20,9 @@ Les lignes marquées **En attente** sont censées fonctionner sur la base de la 
 
 ## Compatibilité des composants
 
-### github-sts ↔ github-sts-helm
+### github-sts ↔ chart Helm
 
-La version du chart Helm suit un tag d'image github-sts compatible. Vérifiez le champ `appVersion` du chart dans `Chart.yaml`.
+Le chart sort avec le serveur : le chart {{< version >}} déploie github-sts {{< version >}}. Voir [Versionnement]({{< relref "/integrations/helm-chart/versioning" >}}) pour les charts jusqu'à la version 0.1.3.
 
 ### github-sts ↔ github-sts-action
 
@@ -82,7 +82,7 @@ que de signaler le bundle comme non signé.
 
 ### Authentification de santé et chart Helm
 
-Le chart `github-sts-helm` actuel ne prend pas encore en charge
+Le chart Helm actuel ne prend pas encore en charge
 l'authentification de `/health`. Sa sonde HTTP de vivacité et son hook de test
 appellent `/health` sans jeton Bearer. Activer l'authentification de santé
 provoque donc des réponses `401`, un échec de la sonde de vivacité et un échec
@@ -111,10 +111,10 @@ Le test d'intégration inter-dépôts effectue :
 6. Vérifier le rejet de non-correspondance d'audience
 7. Vérifier la révocation du jeton en fin de job
 
-Les résultats sont publiés dans les dépôts [github-sts-helm](https://github.com/Depthmark/github-sts-helm) et [github-sts-action](https://github.com/Depthmark/github-sts-action).
+Les résultats sont publiés dans les dépôts [github-sts](https://github.com/Depthmark/github-sts) et [github-sts-action](https://github.com/Depthmark/github-sts-action).
 
 ## Liens de l'écosystème
 
-- **Chart Helm github-sts :** <https://github.com/Depthmark/github-sts-helm>
+- **Chart Helm github-sts :** <https://github.com/Depthmark/github-sts/tree/main/deploy/helm/github-sts>
 - **Documentation de l'Action github-sts :** [GitHub Action]({{< relref "/integrations/github-action" >}}) (publiée dans ce site depuis le dépôt de l'action)
 - **Marketplace de l'Action github-sts :** <https://github.com/marketplace/actions/github-sts>
