@@ -136,7 +136,7 @@ Error responses share this shape:
 | `500` | `internal_error` | Server-side problem (cache backend, app misconfig). Check server logs at `trace_id`. |
 | `502` | `upstream_error` | Policy fetch or GitHub token mint failed. Check server logs at `trace_id`. |
 
-A `502` carries `Retry-After` in seconds when GitHub rate limited the App or answered with a 5xx: wait that long, then retry. After a rate limit, the value is GitHub's own reset time, capped at one hour; after a 5xx, it is 10 seconds. A `502` without `Retry-After` will not succeed on retry until an operator fixes the cause.
+A `502` carries `Retry-After` in seconds when GitHub rate limited the App, answered with a 5xx, or did not answer in time: wait that long, then retry. After a rate limit, the value is GitHub's own reset time, capped at one hour; after a 5xx or a timeout, it is 10 seconds. A `502` without `Retry-After` will not succeed on retry until an operator fixes the cause.
 
 Request a fresh OIDC token after any `4xx`, and send the same one again only after a `5xx`. A token buys one final answer, so repeating a refused token costs the App no GitHub quota:
 
@@ -147,6 +147,8 @@ Request a fresh OIDC token after any `4xx`, and send the same one again only aft
 | `oidc_invalid`, `github_identity_invalid`, or `audience_mismatch` against the server's `required_audience` | Refused again with the same `code`, without a call to GitHub. |
 | `method_not_allowed` | Still usable: the server never read the token. |
 | Any `5xx` | Still usable: the server judges the token again. |
+
+Give your client a timeout above 25 seconds. That is when the server ends an exchange that a slow dependency holds up: it stops calling GitHub, records the failure in the audit log and answers with a `5xx`, so the same OIDC token still works.
 
 The server finishes an exchange even when the caller disconnects first, so hanging up does not give the token back. A caller that timed out can get `409 replay_detected` when it sends the same token again: request a fresh one.
 
