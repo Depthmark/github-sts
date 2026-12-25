@@ -1,21 +1,11 @@
 ---
 title: Compatibility
-description: Supported combinations of github-sts, Helm chart, and Action releases, deprecation windows, and known incompatibilities.
+description: How github-sts, its Helm chart, and the Action work together, with deprecation windows and known incompatibilities.
 weight: 4
 translationKey: compatibility
 ---
 
-This page documents verified combinations of github-sts, its Helm chart, and github-sts-action releases.
-
-## Verified combinations
-
-| github-sts | Helm chart | github-sts-action | End-to-end test | Status |
-|---|---|---|---|---|
-| `v0.0.3` | `v0.1.0` | `v0.2.0` | Pending | **Supported** |
-
-Rows marked **Supported** have passed the end-to-end integration test: Helm install, trust policy evaluation, token exchange, and job-end verification.
-
-Rows marked **Pending** are expected to work based on API compatibility but have not been tested together in the latest test run.
+Use this page to check that your releases of github-sts, its Helm chart, and github-sts-action work together. Run the current release of each: github-sts and its chart {{< version >}}, and github-sts-action {{< action "version" >}}.
 
 ## Component compatibility
 
@@ -73,8 +63,8 @@ If discovery is denied while the pull succeeds, verification fails with
 | Issue | Resolution |
 |---|---|
 | `audience` field mandatory | Every trust policy must declare `audience`; add it and pass the same value to `core.getIDToken()` |
-| `immutable_subject` not supported | The field is not in the schema and is ignored if present; use `subject` or `subject_pattern` |
-| `repositories` not applied | The field is present but not applied in the exchange flow; use `subject` to scope to a repository |
+| `immutable_subject` not supported | The field is not in the schema, and a policy that has it is refused; use `github.sources` and `github.target` |
+| `repositories` not supported | A policy that has it is refused; use `github.target` to name the repository |
 | Centralized policies are single-repo | A centralized org policy scopes the token to the single repository derived from the OIDC subject |
 | Health authentication breaks chart probes | The chart calls `/health` without a Bearer token; leave `health.auth_token` unset on chart-managed deployments |
 
@@ -96,22 +86,8 @@ authentication today.
 - Removed/renamed fields emit a startup warning for one minor version before removal.
 - Security-critical changes (e.g., mandatory `audience`) may have a shorter window, announced in release notes.
 
-## Integration test
-
-The cross-repository integration test performs:
-
-1. Install the released Helm chart on a test cluster
-2. Start a configured github-sts instance
-3. Run a workflow using the released GitHub Action
-4. Verify successful token exchange
-5. Verify failed policy authorization (wrong audience)
-6. Verify audience mismatch rejection
-7. Verify job-end token revocation
-
-Results are published in the [github-sts](https://github.com/Depthmark/github-sts) and [github-sts-action](https://github.com/Depthmark/github-sts-action) repositories.
-
 ## Ecosystem links
 
 - **github-sts Helm chart:** <https://github.com/Depthmark/github-sts/tree/main/deploy/helm/github-sts>
-- **github-sts Action documentation:** [GitHub Action]({{< relref "/integrations/github-action" >}}) (published in this site from the action repository)
-- **github-sts Action marketplace:** <https://github.com/marketplace/actions/github-sts>
+- **github-sts Action documentation:** [GitHub Action]({{< relref "/integrations/github-action" >}})
+- **github-sts Action marketplace:** <https://github.com/marketplace/actions/github-sts-provider>

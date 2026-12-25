@@ -21,15 +21,22 @@ Vous allez :
 ## 1. Installer github-sts
 
 ```bash
-helm repo add depthmark https://depthmark.github.io/charts
-helm install github-sts depthmark/github-sts \
-  --namespace github-sts --create-namespace \
-  --version v0.1.0 \
-  --set apps.default.appId=123456 \
-  --set-file apps.default.privateKey=/path/to/private-key.pem \
+kubectl create namespace github-sts
+
+kubectl create secret generic github-sts-default-app \
+  --namespace github-sts \
+  --from-file=github-app-private-key=./default-app.private-key.pem
+
+helm install github-sts oci://ghcr.io/depthmark/charts/github-sts \
+  --namespace github-sts \
+  --version {{< version >}} \
+  --set-string github.apps.default.appId=123456 \
+  --set github.apps.default.existingSecret=github-sts-default-app \
   --set oidc.requiredAudience=https://sts.example.com \
-  --set oidc.allowedIssuers[0]=https://token.actions.githubusercontent.com
+  --set 'oidc.allowedIssuers[0]=https://token.actions.githubusercontent.com'
 ```
+
+La clé privée reste dans le Secret, que le chart monte en lecture seule. Les runners hébergés par GitHub doivent joindre le serveur en HTTPS : [Réseau]({{< relref "/integrations/helm-chart/networking" >}}) montre comment ne publier que `/sts/`.
 
 Vérifiez :
 
@@ -44,14 +51,22 @@ Dans votre dépôt cible, créez `.github/sts/default/ci.sts.yaml` :
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject: repo:myorg/myrepo:ref:refs/heads/main
+claim_pattern:
+  ref: refs/heads/main
 audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
   pull_requests: write
 ```
 
-Validez et poussez.
+Remplacez les identifiants d'exemple par ceux de votre dépôt, afin qu'un dépôt renommé ou transféré ne puisse pas réutiliser cette politique. La section [Obtenir les identifiants immuables du propriétaire et du dépôt]({{< relref "/oidc-issuers/github-actions#getting-the-immutable-owner-and-repository-ids" >}}) donne la commande. Validez ensuite et poussez.
 
 ## 3. Configurer le workflow
 
@@ -68,11 +83,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       id-token: write
-      contents: read
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - uses: Depthmark/github-sts-action@v0.2.0
+      - uses: Depthmark/github-sts-action@v{{< action "version" >}}
         id: sts
         with:
           sts-url: https://sts.example.com
@@ -106,49 +118,51 @@ Poussez sur la branche `main`. Le workflow va :
 
 ### Vérifier la sortie de l'action
 
-L'action renvoie la portée, l'App, l'identité et les permissions du jeton.
+Le résumé du job affiche la portée, l'identité, l'App et les permissions du jeton. La sortie `token` contient le jeton lui-même, masqué dans le journal.
 
 ### Vérifier les journaux d'audit du serveur
 
 ```bash
-kubectl logs -n github-sts deploy/github-sts | grep "result.success"
+kubectl logs -n github-sts -l app.kubernetes.io/name=github-sts --tail=-1 | grep '"result":"success"'
 ```
 
 Champs attendus :
-- `result: success`
-- `issuer: https://token.actions.githubusercontent.com`
-- `subject: repo:myorg/myrepo:ref:refs/heads/main`
+- `"result":"success"`
+- `"issuer":"https://token.actions.githubusercontent.com"`
+- `"identity":"ci"`
 
 ### Vérifier les métriques
 
+Le chart ne publie que `/sts/` hors du cluster : lisez les métriques par une redirection de port. Chaque pod compte ses propres échanges : avec deux réplicas, recommencez sur l'autre pod si le premier n'en montre aucun.
+
 ```bash
+kubectl port-forward -n github-sts svc/github-sts 8080:8080 &
+
 # Échange réussi
-curl -s https://sts.example.com/metrics | grep githubsts_token_exchanges_total{result=\"success\"}
+curl -s http://localhost:8080/metrics | grep githubsts_token_exchanges_total | grep 'result="success"'
 
 # Jeton émis
-curl -s https://sts.example.com/metrics | grep githubsts_github_tokens_issued_total
+curl -s http://localhost:8080/metrics | grep githubsts_github_tokens_issued_total
 
-# Aucune erreur
-curl -s https://sts.example.com/metrics | grep githubsts_oidc_validation_errors_total
+# Aucune ligne signifie aucun jeton OIDC refusé
+curl -s http://localhost:8080/metrics | grep githubsts_oidc_validation_errors_total
 ```
 
 ### Vérifier la révocation du jeton
 
-Les jetons expirent automatiquement après une heure. Vous pouvez aussi les révoquer manuellement :
+L'action révoque le jeton à la fin du job, qu'il réussisse ou échoue. Son étape post-job journalise :
 
-```yaml
-- name: Revoke token at job end
-  if: always()
-  run: |
-    curl -X DELETE https://api.github.com/installation/token \
-      -H "Authorization: Bearer ${{ steps.sts.outputs.token }}"
+```text
+Token revoked successfully.
 ```
+
+Si la révocation échoue, le jeton expire de lui-même après une heure.
 
 ## Scénarios d'échec à tester
 
 ### 1. Audience manquante
 
-Supprimez `audience:` de la politique de confiance. La politique ne peut pas être analysée et l'échange renvoie `502` avec `upstream_error`.
+Supprimez `audience:` de la politique de confiance. La politique est refusée et l'échange renvoie `403` avec `trust_policy_invalid`.
 
 ### 2. Mauvaise audience
 
@@ -156,7 +170,7 @@ Gardez `audience:` dans la politique mais demandez une audience différente dans
 
 ### 3. Mauvaise branche
 
-Modifiez le workflow pour qu'il se déclenche sur une branche autre que `main`. L'échange doit échouer avec `policy_denied` car `subject` ne correspond pas.
+Modifiez le workflow pour qu'il se déclenche sur une branche autre que `main`. L'échange doit échouer avec `policy_denied` car `ref` ne correspond pas.
 
 ### 4. Mauvaise identité
 
@@ -168,6 +182,6 @@ Consultez [Dépannage]({{< relref "/operations/troubleshooting" >}}) pour le gui
 
 ## Suivant
 
-- [Compatibilité]({{< relref "/integrations/compatibility" >}}): combinaisons de composants vérifiées
+- [Compatibilité]({{< relref "/integrations/compatibility" >}}) : fenêtres d'obsolescence et incompatibilités connues
 - [Entrées et sorties de l'action]({{< relref "/integrations/github-action/reference" >}}) : chaque entrée et sortie, avec valeurs par défaut et règles de validation
 - [Référence des valeurs]({{< relref "/integrations/helm-chart/values" >}}) : chaque valeur du chart, avec ses valeurs par défaut

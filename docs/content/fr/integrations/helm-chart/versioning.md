@@ -1,6 +1,6 @@
 ---
 title: Versionnement
-description: Comment épingler le chart, comment ses versions sont produites, et où sont publiées les combinaisons de versions prises en charge.
+description: Comment épingler le chart, comment ses versions sont produites, et quelle version du serveur un chart déploie.
 weight: 8
 translationKey: helm-chart-versioning
 translationStatus: pending-review
@@ -45,4 +45,4 @@ Le workflow de release s'authentifie auprès de GitHub avec [github-sts-action](
 
 ## Quelle version de serveur utiliser
 
-Les combinaisons vérifiées de versions du serveur, du chart et de l'action sont publiées dans [Compatibilité]({{< relref "/integrations/compatibility" >}}). Consultez cette page avant de mettre à niveau un composant isolément, en particulier avant d'éloigner `image.tag` de l'`appVersion` du chart.
+Le serveur et le chart sont testés ensemble à une même version. Lisez [Compatibilité]({{< relref "/integrations/compatibility" >}}) avant de remplacer `image.tag` par une autre version que l'`appVersion` du chart.

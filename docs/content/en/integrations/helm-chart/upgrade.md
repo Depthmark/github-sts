@@ -123,7 +123,7 @@ image:
 
 In a cluster with admission-time image verification, pin `image.digest` instead and leave `tag` empty. See [Installation]({{< relref "installation" >}}).
 
-Check [Compatibility]({{< relref "/integrations/compatibility" >}}) before moving the server image away from the chart's `appVersion`. That page lists the verified combinations of server, chart, and action releases.
+Keep the server image at the chart's `appVersion`: the two are tested and released together. Read [Compatibility]({{< relref "/integrations/compatibility" >}}) before you run another server version.
 
 ## Private keys refused since 0.2.0
 
@@ -202,7 +202,7 @@ A rollback restores the ConfigMap and chart-owned endpoint-auth Secret along wit
 ## Before a production upgrade
 
 1. Read the [changelog](https://github.com/Depthmark/github-sts/blob/main/CHANGELOG.md) for the versions you are crossing, and the [chart's former changelog](https://github.com/Depthmark/github-sts-helm/blob/main/charts/github-sts/CHANGELOG.md) for charts up to 0.2.2.
-2. Check [Compatibility]({{< relref "/integrations/compatibility" >}}) for the server and action versions you run.
+2. Read [Compatibility]({{< relref "/integrations/compatibility" >}}) for the known incompatibilities.
 3. Diff the render against the cluster.
 4. Confirm `pdb.enabled` is true and `replicaCount` is above 1, so the roll cannot take the service down.
 5. Upgrade, then run `helm test`.

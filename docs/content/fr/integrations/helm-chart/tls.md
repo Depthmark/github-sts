@@ -18,7 +18,7 @@ Le bloc `tls` couvre les déploiements où cela ne suffit pas :
 
 Une image serveur qui prend en charge la section de configuration `server.tls`. Un serveur qui ignore cette section continue de servir du HTTP en clair alors que le chart a déjà pointé les sondes vers HTTPS : les pods échouent à la disponibilité et la release ne termine jamais son déploiement.
 
-L'`appVersion` du chart épingle une version qui prend en charge `server.tls` : une installation par défaut n'a donc besoin d'aucun `image.tag`. La page [Compatibilité]({{< relref "/integrations/compatibility" >}}) liste les combinaisons vérifiées.
+L'`appVersion` du chart épingle une version qui prend en charge `server.tls` : une installation par défaut n'a donc besoin d'aucun `image.tag`.
 
 Un certificat et une clé dans un Secret dont vous êtes propriétaire. Le chart ne génère jamais de certificat. Un Secret `kubernetes.io/tls` produit par cert-manager, par une PKI interne ou par `kubectl create secret tls` convient tel quel, puisque `tls.certKey` et `tls.keyKey` valent déjà `tls.crt` et `tls.key`. Un certificat auto-signé est un outil de test local : il force chaque client à faire confiance à une CA créée pour une seule charge de travail, soit l'inverse de ce à quoi sert un certificat. La page [Tests TLS en local]({{< relref "/operations/tls-local-testing" >}}) couvre ce cas.
 

@@ -255,7 +255,7 @@ La base de référence d'exemple ne demande aucun changement. Si vous exécutez 
 ## Liste de contrôle avant mise à niveau
 
 1. Lisez les notes de version pour les changements cassants.
-2. Consultez la matrice [Compatibilité]({{< relref "/integrations/compatibility" >}}) pour les combinaisons de composants vérifiées.
+2. Lisez [Compatibilité]({{< relref "/integrations/compatibility" >}}) pour les incompatibilités connues.
 3. Testez dans un environnement de pré-production.
 4. Mettez à jour les politiques de confiance si des changements de schéma sont requis.
 5. Déployez avec une stratégie canary ou blue-green.

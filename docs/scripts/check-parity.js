@@ -4,9 +4,10 @@
 'use strict';
 
 /**
- * Fail when the Helm chart's pages and the chart disagree.
+ * Fail when the Helm chart's pages and the chart disagree, or the Action's pages
+ * and the Action.
  *
- * Run with `make docs-chart`; `make docs-check` runs it too.
+ * Run with `make docs-parity`; `make docs-check` runs it too.
  *
  * 1. Values parity: the value keys helm-docs writes into
  *    deploy/helm/github-sts/README.md match the tables in the chart's
@@ -16,6 +17,11 @@
  *    resources.md, in each language.
  * 3. Translation parity: every English page of the chart has a French page with
  *    the same translationKey and weight, and vice versa.
+ * 4. Action parity: the inputs and outputs of the Action's action.yml and the
+ *    error codes of its index.js match the tables in its reference.md and
+ *    errors.md, in each language. Both files are read from GitHub at the commit
+ *    our release workflow pins, so the Dependabot pull request that moves the pin
+ *    fails until the pages describe the new release.
  *
  * The chart README is the input for check 1 rather than values.yaml, because
  * helm-docs already resolves which keys are part of the documented surface:
@@ -118,7 +124,7 @@ function compare(label, expected, actual, relPath) {
   const extra = actual.filter((n) => !expected.includes(n));
   const duplicate = actual.filter((n, i) => actual.indexOf(n) !== i);
   if (missing.length) fail(`${relPath}: ${label} missing from the docs: ${missing.join(', ')}`);
-  if (extra.length) fail(`${relPath}: ${label} documented but not in the chart: ${extra.join(', ')}`);
+  if (extra.length) fail(`${relPath}: ${label} documented but not implemented: ${extra.join(', ')}`);
   if (duplicate.length) fail(`${relPath}: ${label} documented twice: ${[...new Set(duplicate)].join(', ')}`);
 }
 
@@ -209,15 +215,67 @@ for (const file of en.filter((f) => fr.includes(f))) {
   }
 }
 
-// --- Report -----------------------------------------------------------------
+// --- 4. Action parity -------------------------------------------------------
 
-if (failures.length) {
-  for (const message of failures) console.error(`error: ${message}`);
-  console.error(`\n${failures.length} documentation check(s) failed.`);
-  process.exit(1);
+const PIN_FILE = '.github/workflows/release-please.yml';
+const actionPages = (lang) => `docs/content/${lang}/integrations/github-action`;
+
+async function actionFile(commit, name) {
+  const url = `https://raw.githubusercontent.com/Depthmark/github-sts-action/${commit}/${name}`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  return response.text();
 }
 
-console.log(
-  `chart documentation: ${values.length} chart values, ` +
-  `${resources.length} templates, ${en.length} pages per language.`
-);
+/**
+ * The keys of a top-level block of action.yml: its direct children, indented by
+ * exactly two spaces.
+ */
+function actionKeys(source, block) {
+  const body = new RegExp(`^${block}:\\n((?:(?: .*)?\\n)+)`, 'm').exec(source);
+  const keys = body ? [...body[1].matchAll(/^ {2}([a-z0-9-]+):\s*$/gm)].map((m) => m[1]) : [];
+  if (keys.length === 0) fail(`action.yml: '${block}:' block has no entries`);
+  return keys;
+}
+
+async function checkAction() {
+  const pin = /github-sts-action@([0-9a-f]{40}) # v(\S+)/.exec(read(PIN_FILE));
+  if (!pin) {
+    fail(`${PIN_FILE}: no github-sts-action pin`);
+    return '';
+  }
+  const [, commit, version] = pin;
+  const [actionYml, indexJs] = await Promise.all(
+    ['action.yml', 'index.js'].map((name) => actionFile(commit, name))
+  );
+  const inputs = actionKeys(actionYml, 'inputs');
+  const outputs = actionKeys(actionYml, 'outputs');
+  const codes = [...new Set([...indexJs.matchAll(/'(action_[a-z_]+)'/g)].map((m) => m[1]))];
+  if (codes.length === 0) fail('index.js: no action_ error codes found');
+
+  for (const lang of LANGS) {
+    const reference = `${actionPages(lang)}/reference.md`;
+    const errors = `${actionPages(lang)}/errors.md`;
+    compare('inputs', inputs, tableIdentifiers(read(reference), 'inputs', reference), reference);
+    compare('outputs', outputs, tableIdentifiers(read(reference), 'outputs', reference), reference);
+    compare('error codes', codes, tableIdentifiers(read(errors), 'action-codes', errors), errors);
+  }
+  return `action ${version}: ${inputs.length} inputs, ${outputs.length} outputs, ${codes.length} error codes.`;
+}
+
+// --- Report -----------------------------------------------------------------
+
+checkAction()
+  .catch((err) => fail(`cannot read the Action's release: ${err.message}`))
+  .then((actionSummary) => {
+    if (failures.length) {
+      for (const message of failures) console.error(`error: ${message}`);
+      console.error(`\n${failures.length} documentation check(s) failed.`);
+      process.exit(1);
+    }
+    console.log(
+      `chart documentation: ${values.length} chart values, ` +
+      `${resources.length} templates, ${en.length} pages per language.`
+    );
+    console.log(actionSummary);
+  });

@@ -119,7 +119,7 @@ github:
 
 Enregistrez chaque instance comme une GitHub App distincte et installez-les toutes avec les mêmes permissions et le même accès aux dépôts. Le serveur choisit librement entre elles et ne vérifie pas qu'elles correspondent : une instance installée sur moins de dépôts produit des réponses `422` sur la part des requêtes qu'elle sert.
 
-Cette forme exige une image serveur qui comprend `apps.<name>.instances`, soit github-sts 0.1.1 ou ultérieure, ce que l'`appVersion` de ce chart épingle déjà. Une image plus ancienne rejette la clé et le pod redémarre en boucle avec `field instances not found in type config.AppConfig`. Consultez [Compatibilité]({{< relref "/integrations/compatibility" >}}) avant de convertir une entrée, et [Configuration]({{< relref "/reference/configuration" >}}) pour les règles de sélection et de bascule, y compris `rotation`.
+Cette forme exige une image serveur qui comprend `apps.<name>.instances`, soit github-sts 0.1.1 ou ultérieure, ce que l'`appVersion` de ce chart épingle déjà. Une image plus ancienne rejette la clé et le pod redémarre en boucle avec `field instances not found in type config.AppConfig`. Consultez [Configuration]({{< relref "/reference/configuration" >}}) pour les règles de sélection et de bascule, y compris `rotation`.
 
 ### Nommer la clé dans le Secret
 
@@ -259,7 +259,7 @@ Lorsque `digest` est renseigné, le chart génère `repository@digest` et ignore
 
 `bundles` ajoute une couche Rego qui s'exécute après que la politique de confiance YAML a autorisé la requête et avant l'émission d'un jeton d'installation. Chaque entrée est écrite directement dans la configuration du serveur : les champs portent donc les noms snake_case du serveur, et non le camelCase du chart.
 
-La version du serveur épinglée par l'`appVersion` de ce chart gère les bundles. La page [Compatibilité]({{< relref "/integrations/compatibility" >}}) liste les combinaisons vérifiées de serveur, de chart et d'Action.
+La version du serveur épinglée par l'`appVersion` de ce chart gère les bundles.
 
 ### 1. Définir le mode d'application
 
