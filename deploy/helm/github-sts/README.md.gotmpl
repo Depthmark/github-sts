@@ -1,0 +1,387 @@
+{{ template "chart.header" . }}
+
+A Kubernetes Helm chart for deploying [github-sts](https://github.com/Depthmark/github-sts) — a Python-based Security Token Service (STS) for the GitHub API.
+
+Workloads with OIDC tokens (GitHub Actions, Azure, Google Cloud, etc.) exchange them for short-lived, scoped GitHub installation tokens. No PATs required. Supports multiple GitHub Apps with YAML-based configuration (ideal for Kubernetes ConfigMaps).
+
+{{ template "chart.homepageLine" . }}
+
+{{ template "chart.sourcesSection" . }}
+
+## Prerequisites
+
+- Kubernetes 1.19+
+- Helm 3.0+
+- At least one [GitHub App](https://docs.github.com/en/apps) registered with the required permissions
+- A Kubernetes Secret containing the GitHub App private key, or the key imported into Azure Key Vault or Vault Transit (see [App keys in Azure Key Vault](#app-keys-in-azure-key-vault) and [App keys in Vault Transit](#app-keys-in-vault-transit))
+
+## Installation
+
+### From OCI Registry (recommended)
+
+```bash
+# Create a secret with your GitHub App private key
+kubectl create secret generic my-github-app-credentials \
+  --from-file=github-app-private-key=/path/to/private_key.pem
+
+# Install the chart
+helm install github-sts oci://ghcr.io/depthmark/charts/github-sts \
+  --set github.apps.default.appId="YOUR_GITHUB_APP_ID" \
+  --set github.apps.default.existingSecret="my-github-app-credentials"
+```
+
+### From Source
+
+```bash
+git clone https://github.com/Depthmark/github-sts.git
+cd github-sts
+
+kubectl create secret generic my-github-app-credentials \
+  --from-file=github-app-private-key=/path/to/private_key.pem
+
+helm install github-sts deploy/helm/github-sts \
+  --set github.apps.default.appId="YOUR_GITHUB_APP_ID" \
+  --set github.apps.default.existingSecret="my-github-app-credentials"
+```
+
+### Multiple GitHub Apps
+
+```bash
+kubectl create secret generic app1-credentials \
+  --from-file=github-app-private-key=/path/to/app1_key.pem
+kubectl create secret generic app2-credentials \
+  --from-file=github-app-private-key=/path/to/app2_key.pem
+
+helm install github-sts oci://ghcr.io/depthmark/charts/github-sts \
+  --set github.apps.app1.appId="111" \
+  --set github.apps.app1.existingSecret="app1-credentials" \
+  --set github.apps.app2.appId="222" \
+  --set github.apps.app2.existingSecret="app2-credentials"
+```
+
+> **Note:** Each app's private key must be stored in an existing Kubernetes Secret.
+> The app name is used in trust policy paths: `{policy.basePath}/{appName}/{identity}.sts.yaml`
+
+### App Pools (several GitHub Apps behind one name)
+
+An entry under `github.apps` can be backed by a pool of GitHub Apps instead of one. Each instance has its own primary rate-limit budget, so the exchange ceiling for that app name scales with the pool, and the server fails over to another instance when the one it tried is rate-limited or unreachable. Callers keep sending the single logical name in `app=`.
+
+```yaml
+github:
+  apps:
+    checkout:
+      orgPolicyRepo: .github
+      instances:
+        - name: checkout-1          # optional; defaults to appId
+          appId: "111111"
+          existingSecret: checkout-1-credentials
+        - name: checkout-2
+          appId: "222222"
+          existingSecret: checkout-2-credentials
+      rotation:
+        strategy: round_robin       # round_robin (default) | rate_limit_aware
+        maxAttempts: 2              # bound failover fan-out per request
+```
+
+`instances` and `appId` are mutually exclusive on one entry; the chart fails the render if both are set. Each instance's key is projected under `/etc/github-sts/apps/{app}/{appId}/{key}`, so instances may reuse a key name or share a Secret.
+
+Pool support needs github-sts 0.1.1 or later, which is what this chart's `appVersion` pins. An older image rejects `instances:` outright instead of falling back to the flat form. The config decoder runs with known-fields checking, so the pod CrashLoopBackOffs with `field instances not found in type config.AppConfig`. Only an `image.tag` or `image.digest` override below the `appVersion` reaches that state.
+
+Every instance in a pool must be installed with identical permissions and repository access. The server treats members as interchangeable and does not verify that they are, so a mismatched instance shows up as intermittent `422` responses. Alert on `githubsts_app_pool_exhausted_total`, which increments when every instance in a pool failed one request.
+
+### App keys in Azure Key Vault
+
+`signer` replaces `existingSecret` on an entry or a pool instance. The App private key then stays in Azure Key Vault: github-sts sends the vault a digest and receives the signature of the App JWT, and the chart mounts no key into the pod. Each `signer` names the cloud identity that signs with its key, defined once under `cloudIdentities`:
+
+```yaml
+cloudIdentities:
+  vault-one:
+    azure:
+      clientId: 00000000-0000-0000-0000-000000000001
+      tenantId: 00000000-0000-0000-0000-000000000003
+  vault-two:
+    azure:
+      clientId: 00000000-0000-0000-0000-000000000002
+      tenantId: 00000000-0000-0000-0000-000000000003
+github:
+  apps:
+    checkout:
+      appId: "111111"
+      signer:
+        cloudIdentity: vault-one
+        keyId: https://vault-one.vault.azure.net/keys/github-app-checkout
+    settings:
+      appId: "222222"
+      signer:
+        cloudIdentity: vault-two
+        keyId: https://vault-two.vault.azure.net/keys/github-app-settings
+```
+
+Each entry is a user-assigned managed identity; `clientId` and `tenantId` are both required, and the identity signs only in vaults of its own tenant. github-sts authenticates by workload identity only: the chart projects one ServiceAccount token for `api://AzureADTokenExchange` and sets `AZURE_FEDERATED_TOKEN_FILE`, and Microsoft Entra ID exchanges that token for whichever identity a key names. No Azure secret exists and no webhook is needed. Each identity needs:
+
+1. A federated credential with this cluster's service account issuer, the subject `system:serviceaccount:<namespace>:<service account>` and the audience `api://AzureADTokenExchange`. `helm install` prints the subject.
+2. The `sign` permission on its own keys and nothing else.
+
+The chart fails the render on a `signer` that names an undefined identity, and on an identity no `signer` names. Separate identities split grants and audit logs per vault, not Apps inside one release: the pod can sign as every identity that trusts its ServiceAccount, so run separate releases to isolate Apps from each other.
+
+A release uses one kind of key source: every instance of every app has a `signer`, or every one has an `existingSecret`. The chart refuses a mix, as the server does at startup. `signer` needs a github-sts image that knows `cloud_identities`, 0.1.3 or later. The chart refuses to render a signer on its default image while its `appVersion` is older; an explicit older `image.tag` or `image.digest` is rejected at startup with `field signer not found in type config.AppConfig`.
+
+### App keys in Vault Transit
+
+A cloud identity with a `vault` block signs with a key in the Transit secrets engine of HashiCorp Vault, on the same terms: no key in the pod, and no Vault token to configure. `keyId` is the key's path:
+
+```yaml
+cloudIdentities:
+  transit-one:
+    vault:
+      address: https://vault.stsexample.com:8200
+      authMount: kubernetes
+      role: github-sts
+      audience: vault
+github:
+  apps:
+    checkout:
+      appId: "111111"
+      signer:
+        cloudIdentity: transit-one
+        keyId: transit/keys/github-app-checkout
+```
+
+The chart projects a ServiceAccount token for each entry's `audience`, and github-sts logs in to Vault's Kubernetes auth method with it. Each entry needs:
+
+1. A Kubernetes auth role that binds the release's ServiceAccount and namespace and expects that `audience`. `helm install` prints both names.
+2. A policy that allows `update` on the sign path of its own keys, such as `transit/sign/github-app-checkout`, and nothing else. `helm install` prints the paths.
+3. Egress to `address`. With `networkPolicy.cilium`, the chart allows its host and port; a Vault that runs in the same cluster needs a rule in `extraEgress` that names its pods.
+
+For a Vault behind a private certificate authority, mount the CA certificate with `extraVolumes` and `extraVolumeMounts` and set `caCertFile` to its path. A `vault` entry needs github-sts 0.2.0 or later, checked the same way as `signer`: an older image reports `field vault not found in type config.CloudIdentityConfig`. One release can hold `azure` and `vault` entries side by side.
+
+## How It Works
+
+```
+  Workload                  github-sts                   GitHub
+     │                          │                          │
+     │  GET /sts/exchange       │                          │
+     │  ?scope=org/repo         │                          │
+     │  &app=my-app             │                          │
+     │  &identity=ci            │                          │
+     │  Authorization: Bearer   │                          │
+     │─────────────────────────>│                          │
+     │                          │  Validate OIDC sig/exp   │
+     │                          │  Load trust policy       │
+     │                          │  Evaluate claims         │
+     │                          │  Request install token ──>
+     │                          │<─────────────────────────│
+     │<─────────────────────────│                          │
+     │  { token, permissions }  │                          │
+```
+
+## Trust Policies
+
+Policies are fetched directly from GitHub repositories at `{basePath}/{appName}/{identity}.sts.yaml`.
+
+Default path: `.github/sts/{appName}/{identity}.sts.yaml`
+
+Example policy (`.github/sts/default/ci.sts.yaml`):
+
+```yaml
+issuer: https://token.actions.githubusercontent.com
+subject: repo:org/repo:ref:refs/heads/main
+permissions:
+  contents: read
+  issues: write
+```
+
+See the [upstream documentation](https://github.com/Depthmark/github-sts#trust-policies) for full policy schema and examples.
+
+## Enterprise Rego Bundles
+
+Set `bundles` to configure signed OPA/Rego bundles. Bundles are evaluated after the YAML trust policy allows and before GitHub token minting, and a deny wins across all applicable bundles.
+
+`bundleEnforcement` sets the top-level `bundle_enforcement` value the server requires; the chart always renders it, defaulting to `optional`. Set it to `required` where a bundle is a control rather than a convenience: under `optional` an empty `bundles` list silently drops the Rego layer, while `required` refuses to start without one.
+
+```yaml
+bundles:
+  - name: enterprise-baseline
+    apps: []
+    ref: oci://ghcr.io/example/github-sts-policy@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    expected_policy_revision: "42"
+    poll_interval: 5m
+    max_staleness: 10m
+    fail_mode: closed
+    registry:
+      auth:
+        mode: basic
+        username: robot$github-sts
+        password_file: /var/run/secrets/bundle/registry-password
+    cosign:
+      certificate_identity_regexp: '^https://github\.com/example/github-sts-policy/\.github/workflows/release\.yml@refs/heads/main$'
+      certificate_oidc_issuer: https://token.actions.githubusercontent.com
+```
+
+Registry auth is separate from cosign verification. For `registry.auth.password_file`, local file bundle refs, or `cosign.public_key_ref`, mount files with `extraVolumes` and `extraVolumeMounts` and point `password_file`, `ref`, or `public_key_ref` at the mounted path.
+
+Required mode constrains the entries further, including digest pinning and the signed revision each entry must declare. See the [upstream configuration reference](https://github.com/Depthmark/github-sts#configuration) for those rules.
+
+## GitHub Actions Usage
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Get scoped GitHub token
+        id: sts
+        run: |
+          OIDC_TOKEN=$(curl -sH "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=github-sts" | jq -r '.value')
+
+          GITHUB_TOKEN=$(curl -sf \
+            -H "Authorization: Bearer $OIDC_TOKEN" \
+            "${{ "{{" }} vars.STS_URL {{ "}}" }}/sts/exchange?scope=${{ "{{" }} github.repository {{ "}}" }}&app=default&identity=ci" \
+            | jq -r '.token')
+
+          echo "::add-mask::$GITHUB_TOKEN"
+          echo "token=$GITHUB_TOKEN" >> $GITHUB_OUTPUT
+
+      - name: Use scoped token
+        env:
+          GITHUB_TOKEN: ${{ "{{" }} steps.sts.outputs.token {{ "}}" }}
+        run: gh issue list
+```
+
+<!-- values:begin -->
+{{ template "chart.valuesSection" . }}
+<!-- values:end -->
+
+## Ingress & Routing
+
+### Ingress (Traditional)
+
+```bash
+helm install github-sts oci://ghcr.io/depthmark/charts/github-sts \
+  --set github.apps.default.appId="YOUR_APP_ID" \
+  --set github.apps.default.existingSecret="my-github-app-credentials" \
+  --set ingress.enabled=true \
+  --set ingress.className="nginx" \
+  --set ingress.hosts[0].host="github-sts.example.com"
+```
+
+### HTTPRoute (Gateway API)
+
+Requires Gateway API CRDs. HTTPRoute is more powerful and flexible than Ingress.
+
+```bash
+helm install github-sts oci://ghcr.io/depthmark/charts/github-sts \
+  --set github.apps.default.appId="YOUR_APP_ID" \
+  --set github.apps.default.existingSecret="my-github-app-credentials" \
+  --set httproute.enabled=true \
+  --set httproute.parentRefs[0].name="my-gateway" \
+  --set httproute.hostnames[0]="github-sts.example.com"
+```
+
+### Published paths
+
+Both routes default to the exchange endpoint alone — `/sts/` as a prefix match —
+and neither publishes `/health`, `/ready`, or `/metrics`. The container serves
+all four on one port, so the route is what decides which of them are reachable
+from outside the cluster. Widening `ingress.hosts[].paths` or `httproute.paths`
+to `/` puts the unauthenticated `/metrics` endpoint, and its per-app exchange
+counts and rate limit state, on the public hostname.
+
+## TLS & mTLS
+
+The pod serves plain HTTP by default and TLS terminates in front of it, at the
+ingress controller (`ingress.tls`) or the Gateway. Enable the `tls` block when
+the hop between the proxy and the pod must be encrypted as well, when nothing
+fronts the Service, or when clients must present a certificate.
+
+```bash
+kubectl create secret tls github-sts-tls --cert=tls.crt --key=tls.key
+
+helm upgrade --install github-sts oci://ghcr.io/depthmark/charts/github-sts \
+  --set github.apps.default.appId="YOUR_APP_ID" \
+  --set github.apps.default.existingSecret="my-github-app-credentials" \
+  --set tls.enabled=true \
+  --set tls.existingSecret=github-sts-tls \
+  --set tls.reloadInterval=1h
+```
+
+The chart then mounts the certificate at `tls.mountPath`, renames the container
+and Service port to `https`, and points the probes, the monitors, and the test
+hooks at HTTPS. It does not reconfigure the proxy in front: that still needs its
+own backend-protocol setting, such as
+`nginx.ingress.kubernetes.io/backend-protocol: HTTPS` or a Gateway API
+`BackendTLSPolicy`.
+
+Adding `tls.clientAuth.enabled=true` requires and verifies a client certificate
+on every endpoint, `/health`, `/ready`, and `/metrics` included. The probes fall
+back to `tcpSocket` because the kubelet cannot present one, the `helm test`
+hooks stop rendering for the same reason, and Prometheus needs client
+credentials in `serviceMonitor.tlsConfig` or `podMonitor.tlsConfig`.
+
+Requires a server image that supports the `server.tls` configuration section.
+Full guidance, including certificate rotation, cipher suites, and verification
+steps, is in [the TLS and mTLS guide](https://depthmark.github.io/github-sts/integrations/helm-chart/tls/).
+
+## Testing
+
+After deploying the chart, you can run the built-in Helm tests:
+
+```bash
+helm test github-sts
+```
+
+The tests validate:
+- `/health` endpoint returns HTTP 200 with `{"status":"ok"}`
+- `/ready` endpoint returns HTTP 200
+- `/metrics` endpoint returns Prometheus metrics (when `metrics.enabled=true`)
+
+They follow `tls.enabled` automatically (HTTPS without certificate verification)
+and are skipped entirely under `tls.clientAuth.enabled`, since the hook pods have
+no client certificate to present. The hook script prefers `curl` and falls back to
+`wget`, so `tests.image` can be pointed at a curl image — required with
+`tls.minVersion: "1.3"`, which BusyBox's TLS stack cannot negotiate.
+
+## Upgrade
+
+```bash
+helm upgrade github-sts oci://ghcr.io/depthmark/charts/github-sts \
+  --set github.apps.default.appId="YOUR_APP_ID" \
+  --set github.apps.default.existingSecret="my-github-app-credentials"
+```
+
+## Uninstall
+
+```bash
+helm uninstall github-sts
+```
+
+## Features
+
+- Multi-replica deployment support
+- Health checks (readiness & liveness probes)
+- Horizontal pod autoscaling
+- Ingress support (traditional Kubernetes API)
+- HTTPRoute support (Gateway API)
+- Native TLS and mutual TLS termination in the pod, with certificate hot-reload
+- Security context (non-root user, read-only filesystem)
+- Resource limits and requests
+- Prometheus metrics with ServiceMonitor / PodMonitor
+- Support for externally managed Secrets for GitHub App private keys and endpoint bearer tokens
+- GitHub App keys held in Azure Key Vault or Vault Transit, signed through a federated identity
+- Multiple GitHub App support
+- Helm test hooks for deployment validation
+
+## Security
+
+The chart enforces security best practices:
+- Runs as non-root user (UID 65534)
+- Read-only root filesystem
+- No privilege escalation
+- Dropped Linux capabilities
+- Health probes for auto-recovery
+- Private keys are mounted from existing Kubernetes Secrets (never stored in chart values), or never enter the pod at all when held in Azure Key Vault or Vault Transit
+- Optional end-to-end TLS with a configurable minimum version and cipher suite allow-list
+- Optional mutual TLS, verifying client certificates against a trusted CA bundle

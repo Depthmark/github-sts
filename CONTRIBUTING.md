@@ -28,6 +28,8 @@ You need Go 1.26.6 or newer, plus the tool each check depends on:
 | check-jsonschema | `make validate-examples` | `pipx install check-jsonschema` |
 | Docker | `make docker`, local OCI test | [docs.docker.com](https://docs.docker.com/get-docker/) |
 | Hugo Extended | documentation targets | version pinned in `docs/.hugo-version` |
+| Node.js 24 | `make docs-check` | [nodejs.org](https://nodejs.org/) |
+| Helm, with the [unittest plugin](https://github.com/helm-unittest/helm-unittest) | `make -C deploy/helm ci` | [helm.sh](https://helm.sh/docs/intro/install/) |
 | Python 3 | documentation checks | any 3.x |
 
 Each target that needs a tool checks for it first and tells you what to install, so you can add them as you go rather than all at once.

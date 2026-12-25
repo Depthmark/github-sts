@@ -1,0 +1,26 @@
+{{- if include "github-sts.renderTests" . }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "github-sts.fullname" . }}-test-ready
+  labels:
+    {{- include "github-sts.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  containers:
+    - name: readiness-check
+      image: {{ .Values.tests.image | quote }}
+      command:
+        - /bin/sh
+        - -c
+        - |
+          {{- include "github-sts.testFetch" (dict "ctx" $ "path" "/ready") | nindent 10 }}
+          if [ $? -ne 0 ]; then
+            echo "Readiness check failed"
+            exit 1
+          fi
+          echo "Readiness check passed"
+{{- end }}

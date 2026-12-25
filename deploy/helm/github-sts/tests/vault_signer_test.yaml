@@ -1,0 +1,541 @@
+suite: Vault signer (App keys held in Vault Transit)
+templates:
+  - configmap.yaml
+  - deployment.yaml
+  - secret.yaml
+  - ciliumnetworkpolicy.yaml
+  - NOTES.txt
+release:
+  name: test
+  namespace: github-sts
+# A vault identity needs github-sts 0.2.0 or later. The suite renders on such an
+# image whatever the chart's appVersion; the image tests below pin their own.
+chart:
+  appVersion: 0.2.0
+# One Vault identity, transit-one, and one app that signs with it.
+values:
+  - ./values/vault_signer_values.yaml
+tests:
+  # -------------------------------------------------------------------------
+  # ConfigMap
+  # -------------------------------------------------------------------------
+  - it: should render the identity's fields and the path of its projected token
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'cloud_identities:\n\s+"transit-one":\n\s+vault:\n\s+address: "https://vault\.stsexample\.com:8200"\n\s+auth_mount: "kubernetes"\n\s+role: "github-sts"\n\s+token_file: "/var/run/secrets/github-sts-vault/transit-one/token"\n'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'app_id: 12345\n\s+signer:\n\s+cloud_identity: "transit-one"\n\s+key_id: "transit/keys/github-app-default"'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "private_key_path|azure:|ca_cert_file|audience: \"vault\""
+
+  - it: should render the path of a private certificate authority
+    template: configmap.yaml
+    set:
+      cloudIdentities.transit-one.vault.caCertFile: /etc/vault-ca/ca.crt
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'token_file: "[^"]+"\n\s+ca_cert_file: "/etc/vault-ca/ca\.crt"'
+
+  - it: should render an Azure and a Vault identity side by side
+    template: configmap.yaml
+    set: &both
+      cloudIdentities:
+        vault-one:
+          azure:
+            clientId: "00000000-0000-0000-0000-000000000001"
+            tenantId: "00000000-0000-0000-0000-000000000003"
+      github.apps:
+        checkout:
+          appId: 67890
+          signer:
+            cloudIdentity: vault-one
+            keyId: "https://stsexample.vault.azure.net/keys/checkout"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '"transit-one":\n\s+vault:\n\s+address:'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '"vault-one":\n\s+azure:\n\s+client_id: "00000000-0000-0000-0000-000000000001"\n\s+tenant_id: "00000000-0000-0000-0000-000000000003"\n'
+
+  # -------------------------------------------------------------------------
+  # Deployment
+  # -------------------------------------------------------------------------
+  - it: should project one login token, for the role's audience, and nothing for Azure
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: vault-login-tokens
+            projected:
+              sources:
+                - serviceAccountToken:
+                    audience: vault
+                    expirationSeconds: 3600
+                    path: transit-one/token
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: vault-login-tokens
+            mountPath: /var/run/secrets/github-sts-vault
+            readOnly: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: azure-federated-token
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: github-app-default-key
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AZURE_FEDERATED_TOKEN_FILE
+          any: true
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: should project one token per Vault identity, each for its own audience
+    template: deployment.yaml
+    set:
+      cloudIdentities:
+        transit-two:
+          vault:
+            address: "https://vault2.stsexample.com"
+            authMount: clusters/prod
+            role: release
+            audience: "https://vault2.stsexample.com"
+      github.apps:
+        # Two keys of one identity share its token.
+        checkout:
+          appId: 67890
+          signer:
+            cloudIdentity: transit-one
+            keyId: transit/keys/checkout
+        release:
+          appId: 333333
+          signer:
+            cloudIdentity: transit-two
+            keyId: transit/keys/release
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: vault-login-tokens
+            projected:
+              sources:
+                - serviceAccountToken:
+                    audience: vault
+                    expirationSeconds: 3600
+                    path: transit-one/token
+                - serviceAccountToken:
+                    audience: "https://vault2.stsexample.com"
+                    expirationSeconds: 3600
+                    path: transit-two/token
+
+  - it: should project both clouds' tokens for a release that signs in both
+    template: deployment.yaml
+    set: *both
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: vault-login-tokens
+          any: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: azure-federated-token
+          any: true
+
+  # -------------------------------------------------------------------------
+  # CiliumNetworkPolicy
+  # -------------------------------------------------------------------------
+  - it: should open Vault's port to Vault's host alone, and nothing to Entra ID
+    template: ciliumnetworkpolicy.yaml
+    set:
+      networkPolicy.cilium.enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+      - equal:
+          path: spec.egress[1].toFQDNs
+          value:
+            - matchName: token.actions.githubusercontent.com
+      - equal:
+          path: spec.egress[2]
+          value:
+            toFQDNs:
+              - matchName: vault.stsexample.com
+            toPorts:
+              - ports:
+                  - port: "8200"
+                    protocol: TCP
+
+  - it: should add a Vault on the default https port to the shared rule
+    template: ciliumnetworkpolicy.yaml
+    set:
+      networkPolicy.cilium.enabled: true
+      cloudIdentities.transit-one.vault.address: "https://Vault.stsexample.com/"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+      - equal:
+          path: spec.egress[1].toFQDNs
+          value:
+            - matchName: token.actions.githubusercontent.com
+            - matchName: vault.stsexample.com
+
+  - it: should add Entra ID's host only beside an Azure identity
+    template: ciliumnetworkpolicy.yaml
+    set:
+      networkPolicy.cilium.enabled: true
+      <<: *both
+    asserts:
+      - equal:
+          path: spec.egress[1].toFQDNs
+          value:
+            - matchName: token.actions.githubusercontent.com
+            - matchName: stsexample.vault.azure.net
+            - matchName: login.microsoftonline.com
+      - equal:
+          path: spec.egress[2].toFQDNs
+          value:
+            - matchName: vault.stsexample.com
+
+  - it: should allow one Vault once, however many identities log in to it
+    template: ciliumnetworkpolicy.yaml
+    set:
+      networkPolicy.cilium.enabled: true
+      cloudIdentities:
+        transit-two:
+          vault:
+            address: "https://vault.stsexample.com:8200"
+            authMount: kubernetes
+            role: release
+            audience: vault
+      github.apps:
+        release:
+          appId: 333333
+          signer:
+            cloudIdentity: transit-two
+            keyId: transit/keys/release
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+
+  - it: should match a Vault named by IPv4 address by CIDR, even on 443
+    template: ciliumnetworkpolicy.yaml
+    set:
+      networkPolicy.cilium.enabled: true
+      cloudIdentities.transit-one.vault.address: "https://192.0.2.10"
+    asserts:
+      - equal:
+          path: spec.egress[2]
+          value:
+            toCIDR:
+              - 192.0.2.10/32
+            toPorts:
+              - ports:
+                  - port: "443"
+                    protocol: TCP
+
+  - it: should match a Vault named by IPv6 address by CIDR
+    template: ciliumnetworkpolicy.yaml
+    set:
+      networkPolicy.cilium.enabled: true
+      cloudIdentities.transit-one.vault.address: "https://[2001:db8::10]:8200"
+    asserts:
+      - equal:
+          path: spec.egress[2]
+          value:
+            toCIDR:
+              - 2001:db8::10/128
+            toPorts:
+              - ports:
+                  - port: "8200"
+                    protocol: TCP
+
+  - it: should derive no Vault rule when deriveSignerHosts is off
+    template: ciliumnetworkpolicy.yaml
+    set:
+      networkPolicy.cilium.enabled: true
+      networkPolicy.cilium.deriveSignerHosts: false
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+
+  # -------------------------------------------------------------------------
+  # Install notes
+  # -------------------------------------------------------------------------
+  - it: should print what each role has to bind and allow
+    template: NOTES.txt
+    set:
+      # One pod, so the per-pod replay warning stays out of the notes.
+      replicaCount: 1
+    asserts:
+      - matchRegexRaw:
+          pattern: "bound_service_account_names:      test-github-sts\n    bound_service_account_namespaces: github-sts"
+      - matchRegexRaw:
+          pattern: "transit-one: role github-sts at auth/kubernetes of https://vault\\.stsexample\\.com:8200, audience vault\n      transit/sign/github-app-default"
+      - notMatchRegexRaw:
+          pattern: "federated credential|WARNING"
+
+  - it: should warn that the native policy opens port 443 only
+    template: NOTES.txt
+    set:
+      networkPolicy.native.enabled: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "networkPolicy\\.native\\.extraEgress, or the pod cannot sign"
+
+  - it: should warn that Cilium matches an in-cluster Vault by its pods
+    template: NOTES.txt
+    set:
+      networkPolicy.cilium.enabled: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "toEndpoints\n  rule that names its pods"
+
+  # -------------------------------------------------------------------------
+  # Image
+  # -------------------------------------------------------------------------
+  - it: should refuse a vault identity on a default image older than 0.2.0
+    template: deployment.yaml
+    chart:
+      appVersion: 0.1.4
+    asserts:
+      - failedTemplate:
+          errorPattern: "a vault identity needs a github-sts image that knows cloud_identities\\.<name>\\.vault, 0\\.2\\.0 or later, but this chart's appVersion is 0\\.1\\.4: set image\\.tag or image\\.digest"
+
+  - it: should leave an explicit image.tag to the operator
+    template: deployment.yaml
+    chart:
+      appVersion: 0.1.4
+    set:
+      image.tag: v0.2.0-rc.2
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: should leave an explicit image.digest to the operator
+    template: deployment.yaml
+    chart:
+      appVersion: 0.1.4
+    set:
+      image.digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  # -------------------------------------------------------------------------
+  # Validation
+  # -------------------------------------------------------------------------
+  - it: should fail on an identity with both clouds
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.azure:
+        clientId: "00000000-0000-0000-0000-000000000001"
+        tenantId: "00000000-0000-0000-0000-000000000003"
+    asserts:
+      - failedTemplate:
+          errorPattern: "cloudIdentities\\.transit-one: azure and vault are mutually exclusive"
+
+  - it: should fail on an identity with neither cloud
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-two: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/cloudIdentities/transit-two'"
+
+  - it: should fail on a missing field, naming it
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-two:
+        vault:
+          address: "https://vault.stsexample.com:8200"
+          authMount: kubernetes
+          role: github-sts
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/cloudIdentities/transit-two/vault': missing property 'audience'"
+
+  - it: should reject a Vault token
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.token: "hvs.xxxxxxxxxxxxxxxx"
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'token' not allowed"
+
+  - it: should fail on an empty address
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.address: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'cloudIdentities\.transit-one: vault\.address is required'
+
+  - it: should fail on an empty authMount
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.authMount: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'cloudIdentities\.transit-one: vault\.authMount is required'
+
+  - it: should fail on an empty role
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.role: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'cloudIdentities\.transit-one: vault\.role is required'
+
+  - it: should fail on an empty audience
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.audience: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'cloudIdentities\.transit-one: vault\.audience is required'
+
+  - it: should fail on an http address
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.address: "http://vault.stsexample.com:8200"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'cloudIdentities\.transit-one: vault\.address must be Vault.s https URL'
+
+  - it: should fail on an address with a path
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.address: "https://vault.stsexample.com:8200/v1"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'cloudIdentities\.transit-one: vault\.address must be Vault.s https URL'
+
+  - it: should fail on an address with credentials
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.address: "https://user:pass@vault.stsexample.com"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'cloudIdentities\.transit-one: vault\.address must be Vault.s https URL'
+
+  - it: should fail on an authMount with a leading slash
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.authMount: "/kubernetes"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'cloudIdentities\.transit-one: vault\.authMount must be the path'
+
+  - it: should fail on a role that is a path
+    template: deployment.yaml
+    set:
+      cloudIdentities.transit-one.vault.role: "auth/kubernetes/role/github-sts"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'cloudIdentities\.transit-one: vault\.role must be the name'
+
+  - it: should fail on a keyId that is a bare key name
+    template: deployment.yaml
+    set:
+      github.apps.default.signer.keyId: "github-app-default"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'github\.apps\.default: signer\.keyId must be the path of a Transit key, <mount>/keys/<name>'
+
+  - it: should fail on a keyId that is the sign path
+    template: deployment.yaml
+    set:
+      github.apps.default.signer.keyId: "transit/sign/github-app-default"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'github\.apps\.default: signer\.keyId must be the path of a Transit key, <mount>/keys/<name>'
+
+  - it: should fail on a keyId that is an Azure key URL
+    template: deployment.yaml
+    set:
+      github.apps.default.signer.keyId: "https://stsexample.vault.azure.net/keys/github-app-default"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'github\.apps\.default: signer\.keyId must be the path of a Transit key, <mount>/keys/<name>'
+
+  - it: should fail on a keyId with a version
+    template: deployment.yaml
+    set:
+      github.apps.default.signer.keyId: "transit/keys/github-app-default/2"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'github\.apps\.default: signer\.keyId must be the path of a Transit key, <mount>/keys/<name>'
+
+  - it: should split a keyId at its last /keys/, as the server does
+    template: NOTES.txt
+    set:
+      github.apps.default.signer.keyId: "team/keys/transit/keys/github-app-default"
+    asserts:
+      - matchRegexRaw:
+          pattern: "\\n      team/keys/transit/sign/github-app-default\\n"
+
+  - it: should fail on an identity name holding a slash, which is a directory in the pod
+    template: deployment.yaml
+    set:
+      cloudIdentities:
+        "team/transit":
+          vault:
+            address: "https://vault.stsexample.com:8200"
+            authMount: kubernetes
+            role: github-sts
+            audience: vault
+      github.apps:
+        default:
+          signer:
+            cloudIdentity: "team/transit"
+        other:
+          appId: 67890
+          signer:
+            cloudIdentity: transit-one
+            keyId: transit/keys/other
+    asserts:
+      - failedTemplate:
+          errorPattern: 'the name of a vault identity is a directory in the pod'
+
+  - it: should fail on an identity name starting with a dot, which is a directory in the pod
+    template: deployment.yaml
+    set:
+      cloudIdentities:
+        "..":
+          vault:
+            address: "https://vault.stsexample.com:8200"
+            authMount: kubernetes
+            role: github-sts
+            audience: vault
+      github.apps:
+        default:
+          signer:
+            cloudIdentity: ".."
+        other:
+          appId: 67890
+          signer:
+            cloudIdentity: transit-one
+            keyId: transit/keys/other
+    asserts:
+      - failedTemplate:
+          errorPattern: 'the name of a vault identity is a directory in the pod'

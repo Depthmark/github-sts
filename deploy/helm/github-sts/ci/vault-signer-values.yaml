@@ -1,0 +1,71 @@
+# CI test values: App keys held in Vault Transit beside one in Azure Key Vault,
+# signing as three cloud identities, each Vault one through its own projected
+# ServiceAccount token. Lint and render only: the Kind job runs no Vault, and
+# github-sts refuses to start when a key cannot sign.
+
+# A vault identity needs github-sts 0.2.0 or later; the chart refuses one on its
+# default image while appVersion is older.
+image:
+  tag: "0.2.0"
+
+cloudIdentities:
+  transit-one:
+    vault:
+      address: "https://vault.stsexample.com:8200"
+      authMount: kubernetes
+      role: github-sts
+      audience: vault
+  # A second Vault, on 443 and behind a private certificate authority.
+  transit-two:
+    vault:
+      address: "https://vault2.stsexample.com"
+      authMount: clusters/prod
+      role: github-sts-release
+      audience: "https://vault2.stsexample.com"
+      caCertFile: /etc/vault-ca/ca.crt
+  vault-one:
+    azure:
+      clientId: "00000000-0000-0000-0000-000000000001"
+      tenantId: "00000000-0000-0000-0000-000000000003"
+
+github:
+  apps:
+    default:
+      appId: 12345
+      signer:
+        cloudIdentity: transit-one
+        keyId: transit/keys/github-app-default
+    checkout:
+      orgPolicyRepo: ".github"
+      instances:
+        - name: checkout-1
+          appId: 111111
+          signer:
+            cloudIdentity: transit-one
+            keyId: transit/keys/github-app-checkout-1
+        - name: checkout-2
+          appId: 222222
+          signer:
+            cloudIdentity: vault-one
+            keyId: "https://stsexample.vault.azure.net/keys/github-app-checkout-2"
+    release:
+      appId: 333333
+      signer:
+        cloudIdentity: transit-two
+        keyId: transit-gh-apps/keys/github-app-release
+
+extraVolumes:
+  - name: vault-ca
+    configMap:
+      name: vault-ca
+
+extraVolumeMounts:
+  - name: vault-ca
+    mountPath: /etc/vault-ca
+    readOnly: true
+
+networkPolicy:
+  native:
+    enabled: true
+  cilium:
+    enabled: true

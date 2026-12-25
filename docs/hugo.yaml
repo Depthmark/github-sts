@@ -21,7 +21,7 @@ module:
       target: assets/release.json
   imports:
     - path: github.com/imfing/hextra
-    # Satellite documentation, imported rather than copied. Each satellite
+    # Satellite documentation, imported rather than copied. The Action's
     # repository declares a Hugo module at its root and this site mounts the
     # docs/content trees out of it; see documentation-contract.md.
     #
@@ -36,18 +36,6 @@ module:
     # `sites.matrix.languages` is that selector. It replaced `module.mounts.lang`,
     # which Hugo deprecated in 0.153, and it needs Hugo 0.153 or newer, so it is
     # tied to the floor in docs/.hugo-version.
-    - path: github.com/Depthmark/github-sts-helm
-      mounts:
-        - source: docs/content/en
-          target: content/integrations/helm-chart
-          sites:
-            matrix:
-              languages: [en]
-        - source: docs/content/fr
-          target: content/integrations/helm-chart
-          sites:
-            matrix:
-              languages: [fr]
     - path: github.com/Depthmark/github-sts-action
       mounts:
         - source: docs/content/en

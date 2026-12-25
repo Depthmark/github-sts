@@ -1,0 +1,813 @@
+---
+# Installs the chart on a Kind cluster, with the image built from the same commit,
+# so a server change that breaks the chart fails here.
+name: CI (Helm integration)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'deploy/helm/**'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Dockerfile'
+      - '.github/workflows/ci-helm-integration.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/helm/**'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Dockerfile'
+      - '.github/workflows/ci-helm-integration.yml'
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-helm-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  kind-integration:
+    name: Kind Integration Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Create Kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: github-sts-test
+
+      - name: Read appVersion from Chart.yaml
+        id: chart
+        run: |
+          APP_VERSION=$(grep '^appVersion:' deploy/helm/github-sts/Chart.yaml | awk '{print $2}')
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building image with tag: ${APP_VERSION}"
+
+      - name: Build and load image into Kind
+        run: |
+          docker build -t ghcr.io/depthmark/github-sts:${{ steps.chart.outputs.app_version }} .
+          kind load docker-image ghcr.io/depthmark/github-sts:${{ steps.chart.outputs.app_version }} --name github-sts-test
+
+      - name: Generate dummy RSA private key
+        run: |
+          openssl genrsa 2048 > /tmp/dummy-private-key.pem
+
+      - name: Create test namespace and secret
+        run: |
+          kubectl create namespace github-sts-test
+          kubectl create secret generic github-app-dummy-credentials \
+            --namespace github-sts-test \
+            --from-file=github-app-private-key=/tmp/dummy-private-key.pem
+
+      - name: Install chart
+        run: |
+          helm install github-sts deploy/helm/github-sts \
+            --namespace github-sts-test \
+            --set github.apps.default.appId=12345 \
+            --set github.apps.default.existingSecret=github-app-dummy-credentials \
+            --set image.pullPolicy=Never \
+            --set 'extraEnv[0].name=GITHUBSTS_BUNDLE_ENFORCEMENT' \
+            --set 'extraEnv[0].value=optional' \
+            --wait \
+            --timeout 120s
+
+      - name: Verify deployment is running
+        run: |
+          kubectl -n github-sts-test rollout status deployment/github-sts --timeout=60s
+          kubectl -n github-sts-test get pods -l app.kubernetes.io/name=github-sts
+
+      - name: Verify pod is ready
+        run: |
+          POD=$(kubectl -n github-sts-test get pod -l app.kubernetes.io/name=github-sts -o jsonpath='{.items[0].metadata.name}')
+          READY=$(kubectl -n github-sts-test get pod "$POD" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+          echo "Pod ${POD} Ready: ${READY}"
+          [ "$READY" = "True" ]
+
+      - name: Verify configmap contents
+        run: |
+          CONFIG=$(kubectl -n github-sts-test get configmap github-sts-config -o jsonpath='{.data.config\.yaml}')
+          echo "$CONFIG"
+          echo "$CONFIG" | grep -q 'app_id: 12345'
+          echo "$CONFIG" | grep -q 'port: 8080'
+          echo "$CONFIG" | grep -q 'backend: "memory"'
+          echo "ConfigMap validation passed"
+
+      - name: Verify secret is mounted
+        run: |
+          POD=$(kubectl -n github-sts-test get pod -l app.kubernetes.io/name=github-sts -o jsonpath='{.items[0].metadata.name}')
+          # Check the volume mount exists (read-only filesystem, so we check via mount info)
+          kubectl -n github-sts-test get pod "$POD" -o jsonpath='{.spec.containers[0].volumeMounts[*].mountPath}' | grep -q '/etc/github-sts/apps/default'
+          echo "Secret volume mount verified"
+
+      - name: Verify service exists
+        run: |
+          kubectl -n github-sts-test get service github-sts
+          SVC_PORT=$(kubectl -n github-sts-test get service github-sts -o jsonpath='{.spec.ports[0].port}')
+          echo "Service port: ${SVC_PORT}"
+          [ "$SVC_PORT" = "8080" ]
+
+      - name: Run Helm tests (health, readiness, metrics)
+        run: |
+          helm test github-sts --namespace github-sts-test --timeout 60s
+
+      - name: Verify security context
+        run: |
+          POD=$(kubectl -n github-sts-test get pod -l app.kubernetes.io/name=github-sts -o jsonpath='{.items[0].metadata.name}')
+          RUN_AS_USER=$(kubectl -n github-sts-test get pod "$POD" -o jsonpath='{.spec.securityContext.runAsUser}')
+          RUN_AS_NON_ROOT=$(kubectl -n github-sts-test get pod "$POD" -o jsonpath='{.spec.securityContext.runAsNonRoot}')
+          READ_ONLY=$(kubectl -n github-sts-test get pod "$POD" -o jsonpath='{.spec.containers[0].securityContext.readOnlyRootFilesystem}')
+          echo "runAsUser: ${RUN_AS_USER}, runAsNonRoot: ${RUN_AS_NON_ROOT}, readOnlyRootFilesystem: ${READ_ONLY}"
+          [ "$RUN_AS_USER" = "65534" ]
+          [ "$RUN_AS_NON_ROOT" = "true" ]
+          [ "$READ_ONLY" = "true" ]
+          echo "Security context validation passed"
+
+      - name: Collect debug info on failure
+        if: failure()
+        env:
+          NS: github-sts-test
+          SELECTOR: app.kubernetes.io/name=github-sts
+        run: |
+          reason=$(kubectl -n "$NS" get pods -l "$SELECTOR" \
+            -o jsonpath='{.items[0].status.containerStatuses[0].lastState.terminated.reason}')
+          exit_code=$(kubectl -n "$NS" get pods -l "$SELECTOR" \
+            -o jsonpath='{.items[0].status.containerStatuses[0].lastState.terminated.exitCode}')
+          cause=$(kubectl -n "$NS" logs -l "$SELECTOR" --previous --tail=20 2>/dev/null \
+            | grep -iE 'error|fatal|panic' | tail -1)
+          if [ -n "$cause" ]; then
+            echo "::error::Container exited (${reason:-unknown}, exit ${exit_code:-?}): ${cause}"
+          elif [ -n "$reason" ]; then
+            echo "::error::Container exited (${reason}, exit ${exit_code:-?}); see the logs below"
+          fi
+
+          echo "::group::Pod status"
+          kubectl -n "$NS" get pods -o wide
+          kubectl -n "$NS" get pods -l "$SELECTOR" -o jsonpath='{range .items[*]}{.metadata.name}{"  waiting="}{.status.containerStatuses[0].state.waiting.reason}{"  lastTerminated="}{.status.containerStatuses[0].lastState.terminated.reason}{"  restarts="}{.status.containerStatuses[0].restartCount}{"\n"}{end}'
+          echo "::endgroup::"
+
+          # The crashed container's own output. Both are printed because which
+          # one carries the cause depends on where in the restart loop we are.
+          echo "::group::Logs (previous container)"
+          kubectl -n "$NS" logs -l "$SELECTOR" --previous --tail=100 --prefix 2>&1
+          echo "::endgroup::"
+
+          echo "::group::Logs (current container)"
+          kubectl -n "$NS" logs -l "$SELECTOR" --tail=100 --prefix --all-containers 2>&1
+          echo "::endgroup::"
+
+          # The rendered server configuration. A chart that has drifted from
+          # the server it deploys fails here, not in the templates, so this is
+          # printed on every failure rather than only in the verify step.
+          echo "::group::Rendered server configuration"
+          kubectl -n "$NS" get configmap github-sts-config -o jsonpath='{.data.config\.yaml}'
+          echo "::endgroup::"
+
+          echo "::group::Warning events"
+          kubectl -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp
+          echo "::endgroup::"
+
+          echo "::group::Pod describe"
+          kubectl -n "$NS" describe pods -l "$SELECTOR"
+          echo "::endgroup::"
+
+          echo "::group::Helm release"
+          helm status github-sts -n "$NS"
+          echo "::endgroup::"
+
+          echo "::group::All events"
+          kubectl -n "$NS" get events --sort-by=.lastTimestamp
+          echo "::endgroup::"
+
+  kind-integration-pool:
+    name: Kind Integration Test (App Pools)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      NS: github-sts-pool-test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Create Kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: github-sts-pool-test
+
+      - name: Read appVersion from Chart.yaml
+        id: chart
+        run: |
+          APP_VERSION=$(grep '^appVersion:' deploy/helm/github-sts/Chart.yaml | awk '{print $2}')
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and load image into Kind
+        run: |
+          docker build -t ghcr.io/depthmark/github-sts:${{ steps.chart.outputs.app_version }} .
+          kind load docker-image ghcr.io/depthmark/github-sts:${{ steps.chart.outputs.app_version }} --name github-sts-pool-test
+
+      - name: Create namespace and one Secret per pool instance
+        run: |
+          # A distinct key per instance, so a mount that projected the wrong
+          # Secret would produce a different key than the one the server
+          # expects rather than an identical copy.
+          for n in default checkout-1 checkout-2 checkout-3 release-1 release-2; do
+            openssl genrsa 2048 > "/tmp/${n}.pem"
+          done
+
+          kubectl create namespace "$NS"
+
+          kubectl create secret generic github-app-default-credentials --namespace "$NS" \
+            --from-file=github-app-private-key=/tmp/default.pem
+          kubectl create secret generic checkout-1-credentials --namespace "$NS" \
+            --from-file=github-app-private-key=/tmp/checkout-1.pem
+          # Non-default key name, matching ci/app-pool-values.yaml.
+          kubectl create secret generic checkout-2-credentials --namespace "$NS" \
+            --from-file=private-key.pem=/tmp/checkout-2.pem
+          kubectl create secret generic checkout-3-credentials --namespace "$NS" \
+            --from-file=github-app-private-key=/tmp/checkout-3.pem
+          kubectl create secret generic release-1-credentials --namespace "$NS" \
+            --from-file=github-app-private-key=/tmp/release-1.pem
+          kubectl create secret generic release-2-credentials --namespace "$NS" \
+            --from-file=github-app-private-key=/tmp/release-2.pem
+
+      - name: Install chart with pooled apps
+        run: |
+          # Reuses the CI values file the lint job renders, so the two cannot
+          # drift. Reaching Ready is itself the assertion that every pool
+          # member's key mounted: the projected volume blocks the pod on a
+          # missing Secret or key, and the server parses every private key at
+          # startup, so a mis-projected path is a CrashLoopBackOff, not a
+          # silent degradation.
+          helm install github-sts deploy/helm/github-sts \
+            --namespace "$NS" \
+            --values deploy/helm/github-sts/ci/app-pool-values.yaml \
+            --set image.pullPolicy=Never \
+            --set 'extraEnv[0].name=GITHUBSTS_BUNDLE_ENFORCEMENT' \
+            --set 'extraEnv[0].value=optional' \
+            --wait \
+            --timeout 120s
+
+      - name: Verify deployment is running
+        run: |
+          kubectl -n "$NS" rollout status deployment/github-sts --timeout=60s
+
+      - name: Verify pooled configuration in the ConfigMap
+        run: |
+          CONFIG=$(kubectl -n "$NS" get configmap github-sts-config -o jsonpath='{.data.config\.yaml}')
+          echo "$CONFIG"
+          echo "$CONFIG" | grep -q 'private_key_path: "/etc/github-sts/apps/checkout/111111/github-app-private-key"'
+          echo "$CONFIG" | grep -q 'private_key_path: "/etc/github-sts/apps/checkout/222222/private-key.pem"'
+          echo "$CONFIG" | grep -q 'private_key_path: "/etc/github-sts/apps/checkout/333333/github-app-private-key"'
+          echo "$CONFIG" | grep -q 'private_key_path: "/etc/github-sts/apps/default/github-app-private-key"'
+          echo "$CONFIG" | grep -q 'strategy: "rate_limit_aware"'
+          echo "$CONFIG" | grep -q 'min_remaining_pct: 10'
+          echo "$CONFIG" | grep -q 'max_attempts: 2'
+          echo "$CONFIG" | grep -q 'rate_limit_poll_force_counted_interval: "2m"'
+          # policy_resolution is app-level, so it has to survive the pooled
+          # branch of the apps loop as well as the flat one.
+          echo "$CONFIG" | grep -q 'policy_resolution: "org_only"'
+          echo "Pooled ConfigMap validation passed"
+
+      - name: Verify one mount per app, shared by that app's instances
+        run: |
+          POD=$(kubectl -n "$NS" get pod -l app.kubernetes.io/name=github-sts -o jsonpath='{.items[0].metadata.name}')
+          MOUNTS=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.spec.containers[0].volumeMounts[*].mountPath}')
+          echo "$MOUNTS"
+          echo "$MOUNTS" | grep -q '/etc/github-sts/apps/checkout'
+          echo "$MOUNTS" | grep -q '/etc/github-sts/apps/release'
+          echo "$MOUNTS" | grep -q '/etc/github-sts/apps/default'
+          SOURCES=$(kubectl -n "$NS" get pod "$POD" \
+            -o jsonpath='{.spec.volumes[?(@.name=="github-app-checkout-key")].projected.sources[*].secret.name}')
+          echo "checkout sources: ${SOURCES}"
+          [ "$SOURCES" = "checkout-1-credentials checkout-2-credentials checkout-3-credentials" ]
+          echo "Pooled volume projection verified"
+
+      - name: Verify the server reports pool sizes on /metrics
+        run: |
+          # The server only emits these once it has built each pool from the
+          # keys it parsed, so this is the end-to-end check that the chart's
+          # rendering and the server's expectations still agree.
+          kubectl -n "$NS" port-forward svc/github-sts 18080:8080 &
+          PF_PID=$!
+          trap 'kill "$PF_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 15); do
+            curl -fsS http://127.0.0.1:18080/metrics -o /tmp/metrics.txt && break
+            sleep 2
+          done
+          grep 'githubsts_app_pool_instances' /tmp/metrics.txt
+          grep -q 'githubsts_app_pool_instances{github_app="checkout"} 3' /tmp/metrics.txt
+          grep -q 'githubsts_app_pool_instances{github_app="release"} 2' /tmp/metrics.txt
+          grep -q 'githubsts_app_pool_instances{github_app="default"} 1' /tmp/metrics.txt
+          echo "Pool metrics verified"
+
+      - name: Collect debug info on failure
+        if: failure()
+        env:
+          SELECTOR: app.kubernetes.io/name=github-sts
+        run: |
+          echo "::group::Pod status"
+          kubectl -n "$NS" get pods -o wide
+          echo "::endgroup::"
+
+          echo "::group::Logs (current container)"
+          kubectl -n "$NS" logs -l "$SELECTOR" --tail=100 --prefix --all-containers 2>&1
+          echo "::endgroup::"
+
+          echo "::group::Logs (previous container)"
+          kubectl -n "$NS" logs -l "$SELECTOR" --previous --tail=100 --prefix 2>&1
+          echo "::endgroup::"
+
+          echo "::group::Rendered server configuration"
+          kubectl -n "$NS" get configmap github-sts-config -o jsonpath='{.data.config\.yaml}'
+          echo "::endgroup::"
+
+          echo "::group::Pod describe"
+          kubectl -n "$NS" describe pods -l "$SELECTOR"
+          echo "::endgroup::"
+
+          echo "::group::Warning events"
+          kubectl -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp
+          echo "::endgroup::"
+
+  kind-integration-tls:
+    name: Kind Integration Test (TLS / mTLS)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      NS: github-sts-tls-test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Create Kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: github-sts-tls-test
+
+      - name: Read appVersion from Chart.yaml
+        id: chart
+        run: |
+          APP_VERSION=$(grep '^appVersion:' deploy/helm/github-sts/Chart.yaml | awk '{print $2}')
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and load image into Kind
+        run: |
+          docker build -t ghcr.io/depthmark/github-sts:${{ steps.chart.outputs.app_version }} .
+          kind load docker-image ghcr.io/depthmark/github-sts:${{ steps.chart.outputs.app_version }} --name github-sts-tls-test
+
+      - name: Generate certificate material
+        run: |
+          # Test CA, used both to sign the serving cert and as the client CA.
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout /tmp/ca.key -out /tmp/ca.crt -subj "/CN=github-sts-test-ca"
+
+          # Serving certificate: SAN must cover the in-cluster Service name.
+          openssl req -newkey rsa:2048 -nodes -keyout /tmp/tls.key -out /tmp/server.csr \
+            -subj "/CN=github-sts"
+          openssl x509 -req -in /tmp/server.csr -CA /tmp/ca.crt -CAkey /tmp/ca.key \
+            -CAcreateserial -days 1 -out /tmp/tls.crt \
+            -extfile <(printf "subjectAltName=DNS:github-sts,DNS:github-sts.%s.svc" "$NS")
+
+          # Client certificate for the mTLS checks.
+          openssl req -newkey rsa:2048 -nodes -keyout /tmp/client.key -out /tmp/client.csr \
+            -subj "/CN=integration-client"
+          openssl x509 -req -in /tmp/client.csr -CA /tmp/ca.crt -CAkey /tmp/ca.key \
+            -CAcreateserial -days 1 -out /tmp/client.crt
+
+          openssl genrsa 2048 > /tmp/dummy-private-key.pem
+
+      - name: Create namespace and secrets
+        run: |
+          kubectl create namespace "$NS"
+          kubectl create secret generic github-app-dummy-credentials --namespace "$NS" \
+            --from-file=github-app-private-key=/tmp/dummy-private-key.pem
+          kubectl create secret tls github-sts-tls --namespace "$NS" \
+            --cert=/tmp/tls.crt --key=/tmp/tls.key
+          kubectl create secret generic github-sts-client-ca --namespace "$NS" \
+            --from-file=ca.crt=/tmp/ca.crt
+          kubectl create secret generic integration-client-cert --namespace "$NS" \
+            --from-file=tls.crt=/tmp/client.crt \
+            --from-file=tls.key=/tmp/client.key \
+            --from-file=ca.crt=/tmp/ca.crt
+
+      - name: Install chart with TLS enabled
+        run: |
+          helm install github-sts deploy/helm/github-sts \
+            --namespace "$NS" \
+            --set github.apps.default.appId=12345 \
+            --set github.apps.default.existingSecret=github-app-dummy-credentials \
+            --set image.pullPolicy=Never \
+            --set 'extraEnv[0].name=GITHUBSTS_BUNDLE_ENFORCEMENT' \
+            --set 'extraEnv[0].value=optional' \
+            --set tls.enabled=true \
+            --set tls.existingSecret=github-sts-tls \
+            --set tls.reloadInterval=1h \
+            --wait \
+            --timeout 120s
+
+      - name: Verify the pod serves HTTPS
+        run: |
+          # --wait already required Ready, which means the HTTPS readiness probe
+          # succeeded against the mounted certificate.
+          kubectl -n "$NS" rollout status deployment/github-sts --timeout=60s
+
+          CONFIG=$(kubectl -n "$NS" get configmap github-sts-config -o jsonpath='{.data.config\.yaml}')
+          echo "$CONFIG" | grep -q 'cert_file: "/etc/github-sts-tls/tls.crt"'
+          echo "$CONFIG" | grep -q 'key_file: "/etc/github-sts-tls/tls.key"'
+          echo "$CONFIG" | grep -q 'reload_interval: "1h"'
+          if echo "$CONFIG" | grep -q 'client_ca_file'; then
+            echo "::error::TLS-only config unexpectedly requires a client certificate"
+            exit 1
+          fi
+
+          SCHEME=$(kubectl -n "$NS" get deployment github-sts -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.scheme}')
+          PORT_NAME=$(kubectl -n "$NS" get service github-sts -o jsonpath='{.spec.ports[0].name}')
+          APP_PROTOCOL=$(kubectl -n "$NS" get service github-sts -o jsonpath='{.spec.ports[0].appProtocol}')
+          echo "probe scheme: ${SCHEME}, port name: ${PORT_NAME}, appProtocol: ${APP_PROTOCOL}"
+          [ "$SCHEME" = "HTTPS" ]
+          [ "$PORT_NAME" = "https" ]
+          [ "$APP_PROTOCOL" = "https" ]
+
+      - name: Verify the served certificate chains to our CA
+        run: |
+          kubectl -n "$NS" apply -f - <<'EOF'
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: tls-verify
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: curl
+                image: curlimages/curl:8.11.1
+                args:
+                  - -fsS
+                  - --max-time
+                  - "10"
+                  - --cacert
+                  - /certs/ca.crt
+                  - https://github-sts:8080/health
+                volumeMounts:
+                  - name: client-cert
+                    mountPath: /certs
+                    readOnly: true
+            volumes:
+              - name: client-cert
+                secret:
+                  secretName: integration-client-cert
+          EOF
+          kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Succeeded pod/tls-verify --timeout=90s
+          kubectl -n "$NS" logs tls-verify | grep -q '"status"'
+          echo "Server certificate verified against the test CA"
+
+      - name: Run Helm tests over HTTPS
+        run: |
+          helm test github-sts --namespace "$NS" --timeout 60s
+
+      - name: Upgrade to mutual TLS
+        run: |
+          helm upgrade github-sts deploy/helm/github-sts \
+            --namespace "$NS" \
+            --set github.apps.default.appId=12345 \
+            --set github.apps.default.existingSecret=github-app-dummy-credentials \
+            --set image.pullPolicy=Never \
+            --set 'extraEnv[0].name=GITHUBSTS_BUNDLE_ENFORCEMENT' \
+            --set 'extraEnv[0].value=optional' \
+            --set tls.enabled=true \
+            --set tls.existingSecret=github-sts-tls \
+            --set tls.clientAuth.enabled=true \
+            --set tls.clientAuth.existingSecret=github-sts-client-ca \
+            --wait \
+            --timeout 120s
+
+      - name: Verify mTLS wiring
+        run: |
+          CONFIG=$(kubectl -n "$NS" get configmap github-sts-config -o jsonpath='{.data.config\.yaml}')
+          echo "$CONFIG" | grep -q 'client_ca_file: "/etc/github-sts-tls/ca.crt"'
+
+          # The kubelet cannot present a client certificate, so probes must have
+          # fallen back to tcpSocket — otherwise the pod would never go Ready.
+          PROBE=$(kubectl -n "$NS" get deployment github-sts -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.tcpSocket.port}')
+          echo "readiness tcpSocket port: ${PROBE}"
+          [ "$PROBE" = "https" ]
+
+          # Test hooks are not rendered under mTLS.
+          if helm get manifest github-sts --namespace "$NS" | grep -q 'test-health'; then
+            echo "::error::helm test hooks should not be rendered under mTLS"
+            exit 1
+          fi
+
+      - name: Verify a client without a certificate is rejected
+        run: |
+          if kubectl -n "$NS" run mtls-anonymous --rm -i --restart=Never \
+            --image=curlimages/curl:8.11.1 --quiet --command -- \
+            curl -fsSk --max-time 10 https://github-sts:8080/health; then
+            echo "::error::request without a client certificate was accepted"
+            exit 1
+          fi
+          echo "Anonymous client rejected as expected"
+
+      - name: Verify a client with a certificate is accepted
+        run: |
+          kubectl -n "$NS" apply -f - <<'EOF'
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: mtls-client
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: curl
+                image: curlimages/curl:8.11.1
+                args:
+                  - -fsS
+                  - --max-time
+                  - "10"
+                  - --cacert
+                  - /certs/ca.crt
+                  - --cert
+                  - /certs/tls.crt
+                  - --key
+                  - /certs/tls.key
+                  - https://github-sts:8080/health
+                volumeMounts:
+                  - name: client-cert
+                    mountPath: /certs
+                    readOnly: true
+            volumes:
+              - name: client-cert
+                secret:
+                  secretName: integration-client-cert
+          EOF
+          kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Succeeded pod/mtls-client --timeout=90s
+          kubectl -n "$NS" logs mtls-client | grep -q '"status"'
+          echo "Authenticated client accepted"
+
+      - name: Collect debug info on failure
+        if: failure()
+        env:
+          SELECTOR: app.kubernetes.io/name=github-sts
+        run: |
+          reason=$(kubectl -n "$NS" get pods -l "$SELECTOR" \
+            -o jsonpath='{.items[0].status.containerStatuses[0].lastState.terminated.reason}')
+          exit_code=$(kubectl -n "$NS" get pods -l "$SELECTOR" \
+            -o jsonpath='{.items[0].status.containerStatuses[0].lastState.terminated.exitCode}')
+          cause=$(kubectl -n "$NS" logs -l "$SELECTOR" --previous --tail=20 2>/dev/null \
+            | grep -iE 'error|fatal|panic' | tail -1)
+          if [ -n "$cause" ]; then
+            echo "::error::Container exited (${reason:-unknown}, exit ${exit_code:-?}): ${cause}"
+          elif [ -n "$reason" ]; then
+            echo "::error::Container exited (${reason}, exit ${exit_code:-?}); see the logs below"
+          fi
+
+          echo "::group::Pod status"
+          kubectl -n "$NS" get pods -o wide
+          kubectl -n "$NS" get pods -l "$SELECTOR" -o jsonpath='{range .items[*]}{.metadata.name}{"  waiting="}{.status.containerStatuses[0].state.waiting.reason}{"  lastTerminated="}{.status.containerStatuses[0].lastState.terminated.reason}{"  restarts="}{.status.containerStatuses[0].restartCount}{"\n"}{end}'
+          echo "::endgroup::"
+
+          # The crashed container's own output. Both are printed because which
+          # one carries the cause depends on where in the restart loop we are.
+          echo "::group::Logs (previous container)"
+          kubectl -n "$NS" logs -l "$SELECTOR" --previous --tail=100 --prefix 2>&1
+          echo "::endgroup::"
+
+          echo "::group::Logs (current container)"
+          kubectl -n "$NS" logs -l "$SELECTOR" --tail=100 --prefix --all-containers 2>&1
+          echo "::endgroup::"
+
+          # The rendered server configuration. A chart that has drifted from
+          # the server it deploys fails here, not in the templates, so this is
+          # printed on every failure rather than only in the verify step.
+          echo "::group::Rendered server configuration"
+          kubectl -n "$NS" get configmap github-sts-config -o jsonpath='{.data.config\.yaml}'
+          echo "::endgroup::"
+
+          echo "::group::Warning events"
+          kubectl -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp
+          echo "::endgroup::"
+
+          echo "::group::Pod describe"
+          kubectl -n "$NS" describe pods -l "$SELECTOR"
+          echo "::endgroup::"
+
+          echo "::group::Helm release"
+          helm status github-sts -n "$NS"
+          echo "::endgroup::"
+
+          echo "::group::All events"
+          kubectl -n "$NS" get events --sort-by=.lastTimestamp
+          echo "::endgroup::"
+
+  kind-integration-bundles:
+    name: Kind Integration Test (Policy Bundles)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      NS: github-sts-bundle-test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Create Kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: github-sts-bundle-test
+
+      - name: Read appVersion from Chart.yaml
+        id: chart
+        run: |
+          APP_VERSION=$(grep '^appVersion:' deploy/helm/github-sts/Chart.yaml | awk '{print $2}')
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and load image into Kind
+        run: |
+          docker build -t ghcr.io/depthmark/github-sts:${{ steps.chart.outputs.app_version }} .
+          kind load docker-image ghcr.io/depthmark/github-sts:${{ steps.chart.outputs.app_version }} --name github-sts-bundle-test
+
+      - name: Build a throwaway policy bundle
+        run: |
+          # An OPA bundle is a plain tar.gz of Rego; the server compiles it at
+          # load time, so no opa binary and no registry are involved. Nothing
+          # is published: the artifact dies with the cluster.
+          mkdir -p /tmp/bundle-src/policies/org
+          cat > /tmp/bundle-src/policies/org/00_defaults.rego <<'REGO'
+          package sts.org
+
+          import rego.v1
+
+          default decision := {"allow": false, "reasons": ["default deny"]}
+          REGO
+          tar czf /tmp/bundle.tar.gz -C /tmp/bundle-src .
+
+      - name: Create namespace, app Secret and the bundle ConfigMap
+        run: |
+          openssl genrsa 2048 > /tmp/default.pem
+          kubectl create namespace "$NS"
+          kubectl create secret generic github-app-default-credentials --namespace "$NS" \
+            --from-file=github-app-private-key=/tmp/default.pem
+          # Stored as binaryData; the kubelet writes the decoded tarball to
+          # the mount path.
+          kubectl create configmap sts-test-bundle --namespace "$NS" \
+            --from-file=bundle.tar.gz=/tmp/bundle.tar.gz
+
+      - name: Install chart with a file:// bundle
+        run: |
+          # ci/bundles-values.yaml is render-only: its oci:// refs are never
+          # fetched by helm template, but they would be fetched here. This job
+          # needs a ref the pod can actually resolve, so it uses file:// with
+          # the tarball mounted through the chart's own extraVolumes hatch.
+          cat > /tmp/bundle-values.yaml <<'YAML'
+          github:
+            apps:
+              default:
+                appId: 12345
+                existingSecret: "github-app-default-credentials"
+          bundleEnforcement: "optional"
+          bundles:
+            - name: test-baseline
+              apps: []
+              ref: "file:///bundles/bundle.tar.gz"
+              poll_interval: "5m"
+              max_staleness: "10m"
+              fail_mode: "open"
+          extraVolumes:
+            - name: test-bundle
+              configMap:
+                name: sts-test-bundle
+          extraVolumeMounts:
+            - name: test-bundle
+              mountPath: /bundles
+              readOnly: true
+          YAML
+
+          # Reaching Ready is itself an assertion: the server pulls, verifies
+          # and compiles the bundle synchronously during startup, and a
+          # failure there aborts server creation rather than degrading to
+          # YAML-only.
+          helm install github-sts deploy/helm/github-sts \
+            --namespace "$NS" \
+            --values /tmp/bundle-values.yaml \
+            --set image.pullPolicy=Never \
+            --wait \
+            --timeout 120s
+
+      - name: Verify deployment is running
+        run: |
+          kubectl -n "$NS" rollout status deployment/github-sts --timeout=60s
+
+      - name: Verify the bundle reached the server configuration
+        run: |
+          CONFIG=$(kubectl -n "$NS" get configmap github-sts-config -o jsonpath='{.data.config\.yaml}')
+          echo "$CONFIG"
+          echo "$CONFIG" | grep -q 'bundle_enforcement: "optional"'
+          echo "$CONFIG" | grep -q 'name: test-baseline'
+          echo "$CONFIG" | grep -q 'ref: file:///bundles/bundle.tar.gz'
+          echo "$CONFIG" | grep -q 'fail_mode: open'
+          echo "Bundle ConfigMap validation passed"
+
+      - name: Verify /health reports the loaded bundle
+        run: |
+          # The server only reports a digest once Init() pulled and compiled
+          # the tarball, so this is the end-to-end check that the chart's
+          # rendering and the server's expectations still agree.
+          kubectl -n "$NS" port-forward svc/github-sts 18080:8080 &
+          PF_PID=$!
+          trap 'kill "$PF_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 15); do
+            curl -fsS http://127.0.0.1:18080/health -o /tmp/health.json && break
+            sleep 2
+          done
+          cat /tmp/health.json
+          grep -q '"bundle_enforcement":"optional"' /tmp/health.json
+          grep -q '"name":"test-baseline"' /tmp/health.json
+          grep -q '"enabled":true' /tmp/health.json
+          grep -q '"digest":"sha256:' /tmp/health.json
+          echo "Bundle health reporting verified"
+
+      - name: Verify an unresolvable bundle stops the pod
+        run: |
+          # Without this case the job would pass even if the chart dropped the
+          # bundles block entirely, because a server with no bundles starts
+          # perfectly well. A ref that cannot resolve has to be fatal.
+          helm uninstall github-sts --namespace "$NS" --wait
+
+          sed 's|file:///bundles/bundle.tar.gz|file:///bundles/does-not-exist.tar.gz|' \
+            /tmp/bundle-values.yaml > /tmp/bundle-values-bad.yaml
+
+          if helm install github-sts deploy/helm/github-sts \
+            --namespace "$NS" \
+            --values /tmp/bundle-values-bad.yaml \
+            --set image.pullPolicy=Never \
+            --wait \
+            --timeout 90s; then
+            echo "ERROR: the release became ready with an unresolvable bundle ref"
+            exit 1
+          fi
+
+          LOGS=$(kubectl -n "$NS" logs -l app.kubernetes.io/name=github-sts \
+            --tail=200 --prefix --all-containers 2>&1 || true)
+          echo "$LOGS"
+          echo "$LOGS" | grep -q 'initializing bundle manager'
+          echo "Unresolvable bundle correctly refused at startup"
+
+      - name: Collect debug info on failure
+        if: failure()
+        env:
+          SELECTOR: app.kubernetes.io/name=github-sts
+        run: |
+          echo "::group::Pod status"
+          kubectl -n "$NS" get pods -o wide
+          echo "::endgroup::"
+
+          echo "::group::Logs (current container)"
+          kubectl -n "$NS" logs -l "$SELECTOR" --tail=100 --prefix --all-containers 2>&1
+          echo "::endgroup::"
+
+          echo "::group::Logs (previous container)"
+          kubectl -n "$NS" logs -l "$SELECTOR" --previous --tail=100 --prefix 2>&1
+          echo "::endgroup::"
+
+          echo "::group::Rendered server configuration"
+          kubectl -n "$NS" get configmap github-sts-config -o jsonpath='{.data.config\.yaml}'
+          echo "::endgroup::"
+
+          echo "::group::Pod describe"
+          kubectl -n "$NS" describe pods -l "$SELECTOR"
+          echo "::endgroup::"
+
+          echo "::group::Warning events"
+          kubectl -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp
+          echo "::endgroup::"

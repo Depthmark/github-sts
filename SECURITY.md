@@ -60,9 +60,9 @@ if you prefer.
 
 In scope: this repository, including the token exchange server, OIDC validation,
 trust policy evaluation, Rego bundle enforcement, and the published
-`ghcr.io/depthmark/github-sts` image. Findings in
-[github-sts-action](https://github.com/Depthmark/github-sts-action) and
-[github-sts-helm](https://github.com/Depthmark/github-sts-helm) can also be
+`ghcr.io/depthmark/github-sts` image and `ghcr.io/depthmark/charts/github-sts`
+Helm chart. Findings in
+[github-sts-action](https://github.com/Depthmark/github-sts-action) can also be
 reported through the channels above.
 
 Out of scope: deployments you do not operate, scanner output with no

@@ -1,0 +1,14 @@
+cloudIdentities:
+  transit-one:
+    vault:
+      address: "https://vault.stsexample.com:8200"
+      authMount: kubernetes
+      role: github-sts
+      audience: vault
+github:
+  apps:
+    default:
+      appId: 12345
+      signer:
+        cloudIdentity: transit-one
+        keyId: transit/keys/github-app-default

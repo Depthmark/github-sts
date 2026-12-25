@@ -1,8 +1,9 @@
 ---
-# Publishes the Artifact Hub repository metadata file to GHCR.
+# Publishes the Artifact Hub repository metadata files of the container image and
+# of the Helm chart to GHCR.
 #
-# Artifact Hub does not read artifacthub-repo.yml from git for container image
-# repositories. It pulls it from the OCI registry under the reserved tag
+# Artifact Hub does not read artifacthub-repo.yml from git for OCI repositories.
+# It pulls it from the OCI registry under the reserved tag
 # `artifacthub.io`, looking for the
 # application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml layer.
 # https://artifacthub.io/docs/topics/repositories/container-images/
@@ -16,6 +17,7 @@ on:
     branches: [main]
     paths:
       - 'artifacthub-repo.yml'
+      - 'deploy/helm/artifacthub-repo.yml'
       - '.github/workflows/artifacthub-metadata.yml'
   workflow_dispatch: {}
 
@@ -61,6 +63,13 @@ jobs:
       - name: Push repository metadata
         run: |
           oras push "${REGISTRY}/${IMAGE_NAME}:artifacthub.io" \
+            --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
+            artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
+
+      - name: Push the chart's repository metadata
+        working-directory: deploy/helm
+        run: |
+          oras push "${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/charts/github-sts:artifacthub.io" \
             --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
             artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
 

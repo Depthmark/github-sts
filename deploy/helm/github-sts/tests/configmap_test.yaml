@@ -1,0 +1,598 @@
+suite: ConfigMap
+templates:
+  - configmap.yaml
+release:
+  name: test
+  namespace: github-sts
+tests:
+  # -------------------------------------------------------------------------
+  # Basic rendering
+  # -------------------------------------------------------------------------
+  - it: should render a ConfigMap
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: test-github-sts-config
+
+  - it: should include standard labels
+    asserts:
+      - isSubset:
+          path: metadata.labels
+          content:
+            app.kubernetes.io/name: github-sts
+            app.kubernetes.io/instance: test
+
+  # -------------------------------------------------------------------------
+  # Server section
+  # -------------------------------------------------------------------------
+  - it: should include server config with default port
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "port: 8080"
+
+  - it: should use custom target port in server config
+    set:
+      service.targetPort: 9090
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "port: 9090"
+
+  - it: should set trust_forwarded_headers to false by default
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "trust_forwarded_headers: false"
+
+  - it: should enable trust_forwarded_headers when set
+    set:
+      server.trustForwardedHeaders: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "trust_forwarded_headers: true"
+
+  # -------------------------------------------------------------------------
+  # Logging section
+  # -------------------------------------------------------------------------
+  - it: should use default log level info
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'log_level: "info"'
+
+  - it: should use custom log level
+    set:
+      logging.level: DEBUG
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'log_level: "debug"'
+
+  - it: should set suppress health logs
+    set:
+      logging.suppressHealthLogs: false
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "suppress_health_logs: false"
+
+  # -------------------------------------------------------------------------
+  # Policy section
+  # -------------------------------------------------------------------------
+  - it: should set policy defaults
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'base_path: ".github/sts"'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'cache_ttl: "60s"'
+
+  - it: should use custom policy settings
+    set:
+      policy.basePath: "/policies"
+      policy.cacheTtl: "300s"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'base_path: "/policies"'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'cache_ttl: "300s"'
+
+  # -------------------------------------------------------------------------
+  # OIDC section
+  # -------------------------------------------------------------------------
+  - it: should include default OIDC issuer
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "https://token.actions.githubusercontent.com"
+
+  - it: should include multiple OIDC issuers
+    set:
+      oidc.allowedIssuers:
+        - "https://token.actions.githubusercontent.com"
+        - "https://accounts.google.com"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "https://token.actions.githubusercontent.com"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "https://accounts.google.com"
+
+  - it: should render empty issuers list when none specified
+    set:
+      oidc.allowedIssuers: []
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "allowed_issuers: \\[\\]"
+
+  - it: should default required_audience to empty string
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'required_audience: ""'
+
+  - it: should render configured required_audience
+    set:
+      oidc.requiredAudience: "https://sts.example.com"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'required_audience: "https://sts.example.com"'
+
+  - it: should default require_immutable_subject_claims to true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'require_immutable_subject_claims: true'
+
+  - it: should render require_immutable_subject_claims false when disabled
+    set:
+      oidc.requireImmutableSubjectClaims: false
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'require_immutable_subject_claims: false'
+      # Guards the `| default true` trap: Helm's default function treats false
+      # as empty, so a regression there renders true and silently removes the
+      # escape hatch.
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'require_immutable_subject_claims: true'
+
+  - it: should render require_immutable_subject_claims as a bare boolean
+    asserts:
+      # A quoted value fails the broker's strict YAML decode into a bool field.
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'require_immutable_subject_claims: "'
+
+  - it: should omit trusted_jwks_hosts when unset
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "trusted_jwks_hosts:"
+
+  - it: should render trusted_jwks_hosts when configured
+    set:
+      oidc.trustedJwksHosts:
+        https://accounts.google.com:
+          - www.googleapis.com
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "trusted_jwks_hosts:"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "https://accounts.google.com:"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "- www.googleapis.com"
+
+  # -------------------------------------------------------------------------
+  # JTI section
+  # -------------------------------------------------------------------------
+  - it: should default JTI to memory backend
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'backend: "memory"'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'ttl: "1h"'
+
+  - it: should configure Redis JTI backend
+    set:
+      jti.backend: redis
+      jti.redisUrl: "redis://redis:6379/0"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'backend: "redis"'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'redis_url: "redis://redis:6379/0"'
+
+  # -------------------------------------------------------------------------
+  # Audit section
+  # -------------------------------------------------------------------------
+  - it: should write no audit file by default
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "file_enabled: false"
+
+  - it: should configure audit logging
+    set:
+      audit.fileEnabled: true
+      audit.filePath: /var/log/audit.json
+      audit.bufferSize: 2048
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "file_enabled: true"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'file_path: "/var/log/audit.json"'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "buffer_size: 2048"
+
+  # -------------------------------------------------------------------------
+  # Metrics section
+  # -------------------------------------------------------------------------
+  - it: should enable metrics by default
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "enabled: true"
+
+  - it: should configure rate limit polling
+    set:
+      metrics.rateLimitPoll.enabled: false
+      metrics.rateLimitPoll.interval: "120s"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "rate_limit_poll_enabled: false"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'rate_limit_poll_interval: "120s"'
+
+  - it: should leave the forced counted interval to the server by default
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "rate_limit_poll_force_counted_interval"
+
+  - it: should render the forced counted interval when set
+    set:
+      metrics.rateLimitPoll.forceCountedInterval: "2m"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'rate_limit_poll_force_counted_interval: "2m"'
+
+  - it: should render a zero forced counted interval, which counts every probe
+    set:
+      metrics.rateLimitPoll.forceCountedInterval: "0s"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'rate_limit_poll_force_counted_interval: "0s"'
+
+  - it: should reject an unquoted number as the forced counted interval
+    set:
+      metrics.rateLimitPoll.forceCountedInterval: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "forceCountedInterval must be a quoted Go duration string"
+
+  - it: should not include auth_token when empty
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "auth_token"
+
+  - it: should keep the deprecated metrics token out of the ConfigMap
+    set:
+      metrics.authToken: "my-secret-token"
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "auth_token"
+
+  - it: should keep the endpoint metrics token out of the ConfigMap
+    set:
+      endpointAuth.metricsToken: "my-secret-token"
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "auth_token"
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "my-secret-token"
+
+  - it: should configure reachability probe
+    set:
+      metrics.reachabilityProbe.enabled: false
+      metrics.reachabilityProbe.interval: "60s"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "reachability_probe_enabled: false"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'reachability_probe_interval: "60s"'
+
+  # -------------------------------------------------------------------------
+  # Rate limit section
+  # -------------------------------------------------------------------------
+  - it: should disable rate limiting by default
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "rate_limit:"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "enabled: false"
+
+  - it: should enable rate limiting with custom values
+    set:
+      rateLimit.enabled: true
+      rateLimit.rate: 20
+      rateLimit.burst: 50
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "rate: 20"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "burst: 50"
+
+  - it: should render exempt CIDRs when specified
+    set:
+      rateLimit.enabled: true
+      rateLimit.exemptCidrs:
+        - "10.0.0.0/8"
+        - "172.16.0.0/12"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "10.0.0.0/8"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "172.16.0.0/12"
+
+  - it: should render empty exempt_cidrs when not specified
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "exempt_cidrs: \\[\\]"
+
+  # -------------------------------------------------------------------------
+  # Apps section
+  # -------------------------------------------------------------------------
+  - it: should not include apps section when no apps configured
+    set:
+      github.apps: {}
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "^apps:"
+
+  - it: should include single app configuration
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "app_id: 12345"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "/etc/github-sts/apps/default/github-app-private-key"
+
+  - it: should include multiple apps
+    set:
+      github.apps:
+        deploy-bot:
+          appId: 111
+          existingSecret: "deploy-creds"
+        ci-bot:
+          appId: 222
+          existingSecret: "ci-creds"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "app_id: 111"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "app_id: 222"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "/etc/github-sts/apps/deploy-bot/"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "/etc/github-sts/apps/ci-bot/"
+
+  - it: should use custom secret key in private_key_path
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+          secretPrivateKeyKey: "private-key.pem"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "/etc/github-sts/apps/default/private-key.pem"
+
+  - it: should include org_policy_repo when set
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+          orgPolicyRepo: ".github"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'org_policy_repo: ".github"'
+
+  - it: should not include org_policy_repo when not set
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "org_policy_repo"
+
+  - it: should support org_policy_repo on some apps but not others
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+          orgPolicyRepo: ".github"
+        deploy-bot:
+          appId: 67890
+          existingSecret: "deploy-creds"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'org_policy_repo: ".github"'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "app_id: 12345"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "app_id: 67890"
+
+  # -------------------------------------------------------------------------
+  # Policy resolution
+  # -------------------------------------------------------------------------
+  - it: should include policy_resolution when set
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+          orgPolicyRepo: ".github"
+          policyResolution: "org_only"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'policy_resolution: "org_only"'
+
+  - it: should not include policy_resolution when not set
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+          orgPolicyRepo: ".github"
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "policy_resolution"
+
+  - it: should render policy_resolution on a pooled app
+    set:
+      github.apps:
+        checkout:
+          orgPolicyRepo: ".github"
+          policyResolution: "org_first"
+          instances:
+            - appId: 111111
+              existingSecret: "checkout-1-credentials"
+            - appId: 222222
+              existingSecret: "checkout-2-credentials"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'policy_resolution: "org_first"'
+
+  - it: should allow repo_first without an org policy repo
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+          policyResolution: "repo_first"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'policy_resolution: "repo_first"'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: "org_policy_repo"
+
+  - it: should fail on org_first without an org policy repo
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+          policyResolution: "org_first"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'policyResolution "org_first" requires orgPolicyRepo'
+
+  - it: should fail on org_only without an org policy repo
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+          policyResolution: "org_only"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'policyResolution "org_only" requires orgPolicyRepo'
+
+  - it: should fail on an unknown policy resolution mode
+    set:
+      github.apps:
+        default:
+          appId: 12345
+          existingSecret: "my-secret"
+          orgPolicyRepo: ".github"
+          policyResolution: "org_last"
+    asserts:
+      - failedTemplate:
+          errorPattern: "policyResolution must be one of org_first, repo_first, org_only"
+
+  # -------------------------------------------------------------------------
+  # Bundle enforcement
+  #
+  # The server refuses to start without a valid bundle_enforcement, so the key
+  # is unconditional rather than rendered only alongside a bundle list.
+  # -------------------------------------------------------------------------
+  - it: should render bundle_enforcement by default
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'bundle_enforcement: "optional"'
+
+  - it: should render bundle_enforcement required when set
+    set:
+      bundleEnforcement: "required"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'bundle_enforcement: "required"'
