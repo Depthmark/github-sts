@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -191,6 +192,105 @@ func TestExchange_BundleEngineError_FailsClosed(t *testing.T) {
 	}
 	if got := al.lastEvent().Result; got != audit.ResultBundleEvaluationFailed {
 		t.Errorf("audit result = %q, want %q", got, audit.ResultBundleEvaluationFailed)
+	}
+}
+
+// TestExchange_BundleRuleFault_FailsClosed counter-validates that a rule that
+// fails or never ends refuses the exchange. Without strict built-in errors, the
+// failing call is only undefined, "not expired" holds and the token is minted.
+func TestExchange_BundleRuleFault_FailsClosed(t *testing.T) {
+	rules := []struct {
+		name       string
+		expired    string
+		wantReason string
+	}{
+		{
+			name:       "failing built-in",
+			expired:    `time.parse_rfc3339_ns(input.claims.expires) < time.now_ns()`,
+			wantReason: "time.parse_rfc3339_ns",
+		},
+		{
+			name: "never ends",
+			expired: `{
+	input.claims.expires
+	some a in numbers.range(1, 100000)
+	some b in numbers.range(1, 100000)
+	some c in numbers.range(1, 100000)
+	a + b + c == 0
+}`,
+			wantReason: "context deadline exceeded",
+		},
+	}
+	for _, enforcement := range []string{bundle.EnforcementRequired, bundle.EnforcementOptional} {
+		for _, tt := range rules {
+			t.Run(enforcement+"/"+tt.name, func(t *testing.T) {
+				t.Parallel() // the endless rule runs until the real limit
+				// No admission probe carries the claim, so the bundle loads.
+				h, al, provider := newBundleTestHandler(t, bundleManagerFromFiles(t, "fault", enforcement, map[string][]byte{
+					".manifest": []byte(`{"revision":"1"}`),
+					"policies/fault.rego": []byte(`package sts.enterprise.v1
+
+metadata := {
+	"contract_version": "v1",
+	"policy_revision": "1",
+	"controls": ["immutable_identity", "permission_boundary"],
+	"admission": {
+		"app": "test-app",
+		"identity": "ci",
+		"source": {"owner_id": "1001", "repository_id": "2002"},
+		"target": {"owner_id": "1001", "repository_id": "2002"},
+		"permissions": {"contents": "read"},
+	},
+}
+
+default decision := {"allow": false}
+
+decision := {"allow": true} if {
+	input.mode == "exchange"
+	input.source_identity.repository_id == "2002"
+	input.requested.permissions == {"contents": "read"}
+	not expired
+}
+
+expired if ` + tt.expired),
+				}))
+				h.validator = func(context.Context, string, []string) (oidc.Claims, error) {
+					claims := bundleTestClaims("rule-fault")
+					claims["expires"] = "not-a-date"
+					return claims, nil
+				}
+
+				w := httptest.NewRecorder()
+				start := time.Now()
+				h.ServeHTTP(w, bundleExchangeRequest())
+
+				// Twice the 5-second limit, for a slow runner.
+				if elapsed := time.Since(start); elapsed > 10*time.Second {
+					t.Errorf("exchange took %s, want an answer within the evaluation limit", elapsed)
+				}
+				if w.Code != http.StatusServiceUnavailable {
+					t.Fatalf("status = %d, want 503; body=%s", w.Code, w.Body.String())
+				}
+				var resp ErrorResponse
+				if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+					t.Fatalf("decode body: %v", err)
+				}
+				if resp.Code != CodeBundleEvaluationFailed {
+					t.Errorf("error code = %q, want %q", resp.Code, CodeBundleEvaluationFailed)
+				}
+				if provider.mintCalls != 0 {
+					t.Errorf("mint calls = %d, want 0", provider.mintCalls)
+				}
+				event := al.lastEvent()
+				if event.Result != audit.ResultBundleEvaluationFailed || !strings.Contains(event.ErrorReason, tt.wantReason) {
+					t.Errorf("audit result = %q, reason = %q, want %q naming %q",
+						event.Result, event.ErrorReason, audit.ResultBundleEvaluationFailed, tt.wantReason)
+				}
+				if event.OrgDecision == nil || event.OrgDecision.Allow {
+					t.Errorf("audit org_decision = %+v, want a refusal", event.OrgDecision)
+				}
+			})
+		}
 	}
 }
 
@@ -568,15 +668,21 @@ func examplePolicyManager(t *testing.T) bundle.Manager {
 	if err != nil {
 		t.Fatalf("read example baseline data: %v", err)
 	}
-
-	var buffer bytes.Buffer
-	gzipWriter := gzip.NewWriter(&buffer)
-	tarWriter := tar.NewWriter(gzipWriter)
-	for name, content := range map[string][]byte{
+	return bundleManagerFromFiles(t, "example-enterprise-baseline", bundle.EnforcementRequired, map[string][]byte{
 		"policies/example_enterprise_baseline.rego": rego,
 		"data.json": data,
 		".manifest": []byte(`{"revision":"1"}`),
-	} {
+	})
+}
+
+// bundleManagerFromFiles loads one revision 1 bundle through the real engine,
+// as the mandatory baseline in required mode.
+func bundleManagerFromFiles(t *testing.T, name, enforcement string, files map[string][]byte) bundle.Manager {
+	t.Helper()
+	var buffer bytes.Buffer
+	gzipWriter := gzip.NewWriter(&buffer)
+	tarWriter := tar.NewWriter(gzipWriter)
+	for name, content := range files {
 		if err := tarWriter.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content))}); err != nil {
 			t.Fatalf("write bundle header: %v", err)
 		}
@@ -592,16 +698,16 @@ func examplePolicyManager(t *testing.T) bundle.Manager {
 	}
 	path := t.TempDir() + "/bundle.tar.gz"
 	if err := os.WriteFile(path, buffer.Bytes(), 0o600); err != nil {
-		t.Fatalf("write example baseline bundle: %v", err)
+		t.Fatalf("write bundle: %v", err)
 	}
 	live := bundle.NewLiveManager(
 		bundle.FilesystemLoader{}, bundle.Source{Raw: "file://" + path}, bundle.VerifyConfig{}, discardSlogger(),
-		bundle.LiveOpts{Name: "example-enterprise-baseline", Mandatory: true, ExpectedPolicyRevision: "1"},
+		bundle.LiveOpts{Name: name, Mandatory: enforcement == bundle.EnforcementRequired, ExpectedPolicyRevision: "1"},
 	)
 	if err := live.Init(context.Background()); err != nil {
-		t.Fatalf("initialize example mandatory baseline: %v", err)
+		t.Fatalf("initialize bundle %q: %v", name, err)
 	}
-	return bundle.NewMultiManager([]bundle.LifecycleManager{live}, bundle.EnforcementRequired)
+	return bundle.NewMultiManager([]bundle.LifecycleManager{live}, enforcement)
 }
 
 // TestExchange_BundleInput_NarrowedRequestVsPolicyCeiling pins the contract
