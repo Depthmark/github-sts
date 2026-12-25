@@ -2,8 +2,8 @@ apiVersion: v2
 name: github-sts
 description: GitHub Security Token Service (STS) - OIDC to GitHub token exchange
 type: application
-version: 0.2.2 # x-release-please-version
-appVersion: 0.2.2 # x-release-please-version
+version: 0.2.3 # x-release-please-version
+appVersion: 0.2.3 # x-release-please-version
 keywords:
   - github
   - oidc

@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.3](https://github.com/Depthmark/github-sts/compare/v0.2.2...v0.2.3) (2026-12-25)
+
+
+### ✨ Features
+
+* add the helm chart ([#174](https://github.com/Depthmark/github-sts/issues/174)) ([f01d520](https://github.com/Depthmark/github-sts/commit/f01d5206c8fe949bb97b97fdf36e48e38dfbdba1))
+
+
+### 🐛 Bug Fixes
+
+* end an exchange before the server drops its connection ([#173](https://github.com/Depthmark/github-sts/issues/173)) ([696eccc](https://github.com/Depthmark/github-sts/commit/696eccc0d76727d5af9b6e7229d6154f5e592538))
+* refuse the exchange when a bundle rule fails or runs too long ([#172](https://github.com/Depthmark/github-sts/issues/172)) ([f510935](https://github.com/Depthmark/github-sts/commit/f51093594c0df2799880232d904b029eb70627b6))
+
 ## [0.2.2](https://github.com/Depthmark/github-sts/compare/v0.2.1...v0.2.2) (2026-12-24)
 
 
