@@ -68,6 +68,14 @@ L'étiquette `method` prend l'une de dix valeurs : `CONNECT`, `DELETE`, `GET`, `
 | `githubsts_token_exchange_duration_seconds` | Histogram | Latence d'échange par github_app, github_app_instance, scope, identity, issuer |
 | `githubsts_oidc_validation_errors_total` | Counter | Échecs OIDC par issuer, reason |
 
+Ces étiquettes ne portent que des valeurs connues du serveur : un appelant ne peut donc pas ajouter de série en inventant une valeur, avec ou sans jeton :
+
+- `scope` et `identity` valent `unknown` tant que l'échange n'a pas atteint une politique de confiance valide. Un résultat `oidc_invalid`, `jti_replay`, `policy_not_found` ou `trust_policy_invalid` ne les nomme jamais.
+- `github_app` vaut `unknown` tant que la requête ne correspond pas à une application configurée.
+- `issuer` vaut `unknown` quand aucun jeton n'a été vérifié. Dans `githubsts_oidc_validation_errors_total`, il nomme tout émetteur listé dans `oidc.allowed_issuers`, même quand la signature est refusée.
+
+Pour voir ce qu'un appelant refusé a demandé, lisez les champs `scope`, `identity` et `error_reason` du [journal d'audit]({{< relref "/integrations/monitor-usage#audit-log" >}}).
+
 ## Prévention de rejeu JTI
 
 | Métrique | Type | Description |

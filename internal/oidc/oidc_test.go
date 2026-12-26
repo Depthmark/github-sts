@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/depthmark/github-sts/internal/metrics"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // testSetup creates a mock OIDC provider with discovery and JWKS endpoints.
@@ -441,5 +443,32 @@ func TestValidate_EmptyAllowedIssuers(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no allowed issuers configured") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// TestValidate_UnverifiedIssuerAddsNoSeries covers both refusals that happen
+// before the issuer is known to be an allowed one.
+func TestValidate_UnverifiedIssuerAddsNoSeries(t *testing.T) {
+	key, _ := testSetup(t)
+	for name, allowed := range map[string][]string{
+		"issuer not allowed":    {"https://issuer.example.com"},
+		"no issuers configured": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			send := func(i int) {
+				token := signTestToken(t, key, jwt.MapClaims{"iss": fmt.Sprintf("https://%d.invented.example.com", i)})
+				if _, err := Validate(context.Background(), token, allowed); err == nil {
+					t.Fatal("Validate() accepted an invented issuer")
+				}
+			}
+			send(0)
+			before := testutil.CollectAndCount(metrics.OIDCValidationErrors)
+			for i := range 20 {
+				send(i + 1)
+			}
+			if got := testutil.CollectAndCount(metrics.OIDCValidationErrors); got != before {
+				t.Errorf("series = %d after 20 more invented issuers, want %d", got, before)
+			}
+		})
 	}
 }
