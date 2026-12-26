@@ -1,22 +1,12 @@
 ---
 title: Compatibilité
-description: "Combinaisons prises en charge des versions de github-sts, du chart Helm et de l'Action : fenêtres d'obsolescence, incompatibilités connues et dernier résultat de test de bout en bout vérifié."
+description: "Comment github-sts, son chart Helm et l'Action fonctionnent ensemble, avec les fenêtres d'obsolescence et les incompatibilités connues."
 weight: 4
 translationKey: compatibility
 translationStatus: pending-review
 ---
 
-Cette page documente les combinaisons vérifiées des versions de github-sts, de son chart Helm et de github-sts-action.
-
-## Combinaisons vérifiées
-
-| github-sts | Chart Helm | github-sts-action | Test de bout en bout | Statut |
-|---|---|---|---|---|
-| `v0.0.3` | `v0.1.0` | `v0.2.0` | En attente | **Pris en charge** |
-
-Les lignes marquées **Pris en charge** ont passé le test d'intégration de bout en bout : installation Helm, évaluation de politique de confiance, échange de jeton et vérification de fin de job.
-
-Les lignes marquées **En attente** sont censées fonctionner sur la base de la compatibilité d'API mais n'ont pas été testées ensemble lors de la dernière exécution de test.
+Utilisez cette page pour vérifier que vos versions de github-sts, de son chart Helm et de github-sts-action fonctionnent ensemble. Utilisez la version actuelle de chacun : github-sts et son chart {{< version >}}, et github-sts-action {{< action "version" >}}.
 
 ## Compatibilité des composants
 
@@ -75,8 +65,8 @@ que de signaler le bundle comme non signé.
 | Problème | Résolution |
 |---|---|
 | Champ `audience` obligatoire | Chaque politique de confiance doit déclarer `audience` ; ajoutez-le et transmettez la même valeur à `core.getIDToken()` |
-| `immutable_subject` non pris en charge | Le champ ne fait pas partie du schéma et est ignoré s'il est présent ; utilisez `subject` ou `subject_pattern` |
-| `repositories` non appliqué | Le champ est présent mais non appliqué dans le flux d'échange ; utilisez `subject` pour restreindre à un dépôt |
+| `immutable_subject` non pris en charge | Le champ n'est pas dans le schéma, et une politique qui le contient est refusée ; utilisez `github.sources` et `github.target` |
+| `repositories` non pris en charge | Une politique qui le contient est refusée ; utilisez `github.target` pour nommer le dépôt |
 | Les politiques centralisées sont mono-dépôt | Une politique d'organisation centralisée limite le jeton au seul dépôt dérivé du sujet OIDC |
 | L'authentification de santé casse les sondes du chart | Le chart appelle `/health` sans jeton Bearer ; laissez `health.auth_token` vide sur les déploiements gérés par le chart |
 
@@ -99,22 +89,8 @@ l'authentification de santé dès maintenant.
 - Les champs supprimés/renommés émettent un avertissement au démarrage pendant une version mineure avant suppression.
 - Les changements critiques pour la sécurité (par ex. `audience` obligatoire) peuvent avoir une fenêtre plus courte, annoncée dans les notes de version.
 
-## Test d'intégration
-
-Le test d'intégration inter-dépôts effectue :
-
-1. Installer le chart Helm publié sur un cluster de test
-2. Démarrer une instance github-sts configurée
-3. Exécuter un workflow utilisant la GitHub Action publiée
-4. Vérifier l'échange de jeton réussi
-5. Vérifier l'échec d'autorisation de politique (mauvaise audience)
-6. Vérifier le rejet de non-correspondance d'audience
-7. Vérifier la révocation du jeton en fin de job
-
-Les résultats sont publiés dans les dépôts [github-sts](https://github.com/Depthmark/github-sts) et [github-sts-action](https://github.com/Depthmark/github-sts-action).
-
 ## Liens de l'écosystème
 
 - **Chart Helm github-sts :** <https://github.com/Depthmark/github-sts/tree/main/deploy/helm/github-sts>
-- **Documentation de l'Action github-sts :** [GitHub Action]({{< relref "/integrations/github-action" >}}) (publiée dans ce site depuis le dépôt de l'action)
-- **Marketplace de l'Action github-sts :** <https://github.com/marketplace/actions/github-sts>
+- **Documentation de l'Action github-sts :** [GitHub Action]({{< relref "/integrations/github-action" >}})
+- **Marketplace de l'Action github-sts :** <https://github.com/marketplace/actions/github-sts-provider>

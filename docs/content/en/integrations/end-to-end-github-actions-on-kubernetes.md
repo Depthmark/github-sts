@@ -20,15 +20,22 @@ You will:
 ## 1. Install github-sts
 
 ```bash
-helm repo add depthmark https://depthmark.github.io/charts
-helm install github-sts depthmark/github-sts \
-  --namespace github-sts --create-namespace \
-  --version v0.1.0 \
-  --set apps.default.appId=123456 \
-  --set-file apps.default.privateKey=/path/to/private-key.pem \
+kubectl create namespace github-sts
+
+kubectl create secret generic github-sts-default-app \
+  --namespace github-sts \
+  --from-file=github-app-private-key=./default-app.private-key.pem
+
+helm install github-sts oci://ghcr.io/depthmark/charts/github-sts \
+  --namespace github-sts \
+  --version {{< version >}} \
+  --set-string github.apps.default.appId=123456 \
+  --set github.apps.default.existingSecret=github-sts-default-app \
   --set oidc.requiredAudience=https://sts.example.com \
-  --set oidc.allowedIssuers[0]=https://token.actions.githubusercontent.com
+  --set 'oidc.allowedIssuers[0]=https://token.actions.githubusercontent.com'
 ```
+
+The private key stays in the Secret, which the chart mounts read-only. GitHub-hosted runners must reach the server over HTTPS: [Networking]({{< relref "/integrations/helm-chart/networking" >}}) shows how to publish `/sts/` alone.
 
 Verify:
 
@@ -43,14 +50,22 @@ In your target repository, create `.github/sts/default/ci.sts.yaml`:
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject: repo:myorg/myrepo:ref:refs/heads/main
+claim_pattern:
+  ref: refs/heads/main
 audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
   pull_requests: write
 ```
 
-Commit and push.
+Replace the example IDs with the ones of your repository, so that a renamed or transferred repository cannot reuse this policy. [Getting the immutable owner and repository IDs]({{< relref "/oidc-issuers/github-actions#getting-the-immutable-owner-and-repository-ids" >}}) gives the command. Then commit and push.
 
 ## 3. Configure the workflow
 
@@ -67,11 +82,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       id-token: write
-      contents: read
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - uses: Depthmark/github-sts-action@v0.2.0
+      - uses: Depthmark/github-sts-action@v{{< action "version" >}}
         id: sts
         with:
           sts-url: https://sts.example.com
@@ -105,49 +117,51 @@ Push to the `main` branch. The workflow will:
 
 ### Check the action output
 
-The action outputs the token's scope, app, identity, and permissions.
+The job summary shows the token's scope, identity, app, and permissions. The `token` output holds the token itself, masked in the log.
 
 ### Check server audit logs
 
 ```bash
-kubectl logs -n github-sts deploy/github-sts | grep "result.success"
+kubectl logs -n github-sts -l app.kubernetes.io/name=github-sts --tail=-1 | grep '"result":"success"'
 ```
 
 Expected fields:
-- `result: success`
-- `issuer: https://token.actions.githubusercontent.com`
-- `subject: repo:myorg/myrepo:ref:refs/heads/main`
+- `"result":"success"`
+- `"issuer":"https://token.actions.githubusercontent.com"`
+- `"identity":"ci"`
 
 ### Check metrics
 
+The chart publishes only `/sts/` outside the cluster, so read the metrics through a port-forward. Each pod counts its own exchanges: with two replicas, repeat on the other pod when the first shows none.
+
 ```bash
+kubectl port-forward -n github-sts svc/github-sts 8080:8080 &
+
 # Successful exchange
-curl -s https://sts.example.com/metrics | grep githubsts_token_exchanges_total{result=\"success\"}
+curl -s http://localhost:8080/metrics | grep githubsts_token_exchanges_total | grep 'result="success"'
 
 # Token issued
-curl -s https://sts.example.com/metrics | grep githubsts_github_tokens_issued_total
+curl -s http://localhost:8080/metrics | grep githubsts_github_tokens_issued_total
 
-# No errors
-curl -s https://sts.example.com/metrics | grep githubsts_oidc_validation_errors_total
+# No line means no refused OIDC token
+curl -s http://localhost:8080/metrics | grep githubsts_oidc_validation_errors_total
 ```
 
 ### Verify token revocation
 
-Tokens expire automatically after one hour. You can also manually revoke:
+The action revokes the token when the job ends, whether it succeeds or fails. Its post step logs:
 
-```yaml
-- name: Revoke token at job end
-  if: always()
-  run: |
-    curl -X DELETE https://api.github.com/installation/token \
-      -H "Authorization: Bearer ${{ steps.sts.outputs.token }}"
+```text
+Token revoked successfully.
 ```
+
+If the revocation fails, the token expires on its own after one hour.
 
 ## Failure scenarios to test
 
 ### 1. Missing audience
 
-Remove `audience:` from the trust policy. The policy fails to parse, and the exchange returns `502` with `upstream_error`.
+Remove `audience:` from the trust policy. The policy is refused, and the exchange returns `403` with `trust_policy_invalid`.
 
 ### 2. Wrong audience
 
@@ -155,7 +169,7 @@ Keep `audience:` in the policy but request a different audience in the workflow.
 
 ### 3. Wrong branch
 
-Change the workflow to trigger on a branch other than `main`. The exchange should fail with `policy_denied` because `subject` doesn't match.
+Change the workflow to trigger on a branch other than `main`. The exchange should fail with `policy_denied` because `ref` doesn't match.
 
 ### 4. Wrong identity
 
@@ -167,6 +181,6 @@ See [Troubleshooting]({{< relref "/operations/troubleshooting" >}}) for the comp
 
 ## Next
 
-- [Compatibility]({{< relref "/integrations/compatibility" >}}): verified component combinations
+- [Compatibility]({{< relref "/integrations/compatibility" >}}): deprecation windows and known incompatibilities
 - [Action inputs and outputs]({{< relref "/integrations/github-action/reference" >}}): every input and output, with defaults and validation rules
 - [Values Reference]({{< relref "/integrations/helm-chart/values" >}}): every chart value, with defaults

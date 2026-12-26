@@ -154,3 +154,21 @@ jobs:
       id-token: write # Obtain short-lived Sigstore signing certificates.
       attestations: write # Persist provenance for the release archives.
       artifact-metadata: write # Link attestations to the org artifact inventory.
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # The site prints the current release in its install commands, so it is deployed
+  # after the release is published. From main, the only branch the github-pages
+  # environment accepts.
+  # ───────────────────────────────────────────────────────────────────────────
+  docs:
+    name: Documentation
+    needs: [go]
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions:
+      actions: write # Start the site's deploy workflow.
+    steps:
+      - name: Deploy the documentation site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy-github-page.yml --repo "$GITHUB_REPOSITORY" --ref main

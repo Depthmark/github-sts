@@ -6,10 +6,7 @@ name: Documentation checks
 #
 # The gates live in the Makefile's docs-check target; this workflow installs the
 # toolchain and calls it. `make docs-check` locally and this job are therefore
-# the same gate rather than two definitions that drift, and the satellite pin
-# guard that docs-build depends on applies to both. Reimplementing the steps
-# here is what let an unpinned satellite import reach Hugo as a wall of
-# REF_NOT_FOUND errors instead of one sentence from the guard.
+# the same gate rather than two definitions that drift.
 
 on:
   pull_request:
@@ -18,6 +15,8 @@ on:
       - deploy/helm/**
       - Makefile
       - .github/workflows/docs-check.yml
+      # Its github-sts-action pin is the release the Action pages describe.
+      - .github/workflows/release-please.yml
   workflow_dispatch:
 
 permissions: {}
@@ -72,16 +71,14 @@ jobs:
             sudo apt-get install -y --no-install-recommends make
           fi
 
-      # Every gate, in the order the Makefile defines them: the satellite pin
-      # guard, the Hugo build with --panicOnWarning and the production baseURL,
-      # translation parity, links and anchors, the writing standard, and the chart
-      # pages against the Helm chart. Each exits non-zero on failure, so the
-      # target is the contract, not a report.
+      # Every gate, in the order the Makefile defines them: the Hugo build with
+      # --panicOnWarning and the production baseURL, translation parity, links and
+      # anchors, the writing standard, and the chart and Action pages against what
+      # they document. Each exits non-zero on failure, so the target is the
+      # contract, not a report.
       #
       # GOFLAGS=-mod=readonly stops Go inventing a require entry for an import
-      # docs/go.mod does not pin. The guard catches that case first and says
-      # more about it; this covers imports its Depthmark-only pattern does not
-      # match, and turns a silently wrong resolution into a failure.
+      # docs/go.mod does not pin.
       - name: Documentation gates
         env:
           HUGO_ENVIRONMENT: production
