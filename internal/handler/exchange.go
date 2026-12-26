@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -1021,14 +1022,25 @@ func (h *ExchangeHandler) resolveApp(requestedApp string) (string, github.Exchan
 func (h *ExchangeHandler) emitResult(event audit.Event, req ExchangeRequest, start time.Time) {
 	h.auditLogger.Log(event)
 
+	// A series is never removed, so a label names only what this server has
+	// verified: the issuer, a configured app, and the scope and identity of a
+	// valid trust policy. The audit event above holds what the caller asked for.
+	app, scope, identity, issuer := "unknown", "unknown", "unknown", cmp.Or(event.Issuer, "unknown")
+	if _, ok := h.appProviders[event.AppName]; ok {
+		app = event.AppName
+	}
+	if event.PolicyPermissions != nil {
+		scope, identity = req.Scope, req.Identity
+	}
+
 	result := string(event.Result)
 	metrics.TokenExchangesTotal.WithLabelValues(
-		event.AppName, event.Instance, req.Scope, req.Identity, event.Issuer, result,
+		app, event.Instance, scope, identity, issuer, result,
 	).Inc()
 
 	if event.Result == audit.ResultSuccess {
 		metrics.TokenExchangeLatency.WithLabelValues(
-			event.AppName, event.Instance, req.Scope, req.Identity, event.Issuer,
+			app, event.Instance, scope, identity, issuer,
 		).Observe(time.Since(start).Seconds())
 	}
 }

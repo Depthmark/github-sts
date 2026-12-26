@@ -435,7 +435,7 @@ bundles:
       certificate_oidc_issuer: https://token.actions.githubusercontent.com
 ```
 
-The server release this chart's `appVersion` pins supports bundles. [Compatibility]({{< relref "/integrations/compatibility" >}}) lists the verified combinations.
+The server release this chart's `appVersion` pins supports bundles.
 
 Registry authentication and cosign verification are separate settings. `registry.auth` decides whether the pod can fetch a bundle. `cosign` decides whether a fetched bundle is trusted. Setting the first does not set the second, and a bundle pulled over an authenticated connection is still unverified policy code until the cosign fields are in place.
 

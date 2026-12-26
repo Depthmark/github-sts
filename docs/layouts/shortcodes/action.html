@@ -1,0 +1,6 @@
+{{- /* {{< action "version" >}} or {{< action "commit" >}}: the github-sts-action release that our own release workflow runs. Dependabot keeps that pin current. */ -}}
+{{- with findRESubmatch `github-sts-action@([0-9a-f]{40}) # v(\d+\.\d+\.\d+)\s` (resources.Get "action-pin.yml").Content 1 -}}
+{{ index (index . 0) (index (dict "commit" 1 "version" 2) ($.Get 0)) }}
+{{- else -}}
+{{- errorf "no github-sts-action pin in .github/workflows/release-please.yml (%s)" .Position -}}
+{{- end -}}

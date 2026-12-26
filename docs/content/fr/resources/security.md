@@ -8,12 +8,7 @@ translationStatus: pending-review
 
 ## Versions prises en charge
 
-| Version | Statut |
-|---|---|
-| `v0.0.x` (dernière) | Prise en charge |
-| `v0.0.3` | Prise en charge |
-
-Nous prenons en charge la dernière version et la version précédente. Les versions plus anciennes ne reçoivent pas de correctifs de sécurité.
+Nous prenons en charge la dernière version, {{< version >}}, et la version précédente. Les versions plus anciennes ne reçoivent pas de correctifs de sécurité.
 
 ## Signaler une vulnérabilité
 

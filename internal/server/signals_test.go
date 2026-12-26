@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,6 +81,71 @@ func TestNew_InventedMethodsAddOnlyKnownMethodLabels(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestNew_UnauthenticatedExchangesAddNoSeries repeats the attack that got a
+// 256 MiB container killed after about 2,000 requests: exchanges with no valid
+// token, each with a new issuer, scope, identity and App. It reads every
+// metric, not only the ones that once took these values, because a series is
+// never removed: one label a caller can choose grows the process until it dies.
+func TestNew_UnauthenticatedExchangesAddNoSeries(t *testing.T) {
+	const invented = "inventedbycaller"
+	h, registry := newChainTestHandler(t, slog.New(slog.DiscardHandler))
+
+	encode := base64.RawURLEncoding.EncodeToString
+	unsigned := func(iss string) string {
+		return encode([]byte(`{"alg":"RS256","kid":"x"}`)) + "." + encode([]byte(`{"iss":"`+iss+`"}`)) + ".AAAA"
+	}
+	attack := func(i int) {
+		value := fmt.Sprintf("%s%d", invented, i)
+		for _, authorization := range []string{
+			"",
+			"Bearer " + value,
+			"Bearer " + unsigned(value),
+			"Bearer " + unsigned(value+strings.Repeat("A", 40<<10)),
+		} {
+			target := fmt.Sprintf("/sts/exchange?scope=%[1]s/%[1]s&identity=%[1]s&app=%[1]s", value)
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			req.Header.Set("Authorization", authorization)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403, so the request reached token validation; body=%s", w.Code, w.Body)
+			}
+		}
+	}
+	series := func() map[string]int {
+		families, err := registry.Gather()
+		if err != nil {
+			t.Fatalf("Gather() error: %v", err)
+		}
+		counts := map[string]int{}
+		for _, family := range families {
+			counts[family.GetName()] = len(family.GetMetric())
+			for _, metric := range family.GetMetric() {
+				for _, label := range metric.GetLabel() {
+					if strings.Contains(label.GetValue(), invented) {
+						t.Fatalf("%s: label %s = %.40q, invented by a caller with no valid token", family.GetName(), label.GetName(), label.GetValue())
+					}
+				}
+			}
+		}
+		return counts
+	}
+
+	attack(0)
+	before := series()
+	for _, name := range []string{"githubsts_token_exchanges_total", "githubsts_oidc_validation_errors_total"} {
+		if before[name] == 0 {
+			t.Fatalf("%s has no series, want the refused exchanges counted", name)
+		}
+	}
+	for i := range 50 {
+		attack(i + 1)
+	}
+	if after := series(); !maps.Equal(after, before) {
+		t.Errorf("series per metric grew under attack:\n got %v\nwant %v", after, before)
 	}
 }
 

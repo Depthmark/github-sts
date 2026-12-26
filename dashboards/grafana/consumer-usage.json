@@ -812,7 +812,7 @@
           "text": ".*",
           "value": ".*"
         },
-        "description": "Regex over the configured workload identity. Identity names are not unique humans; interpret them with source repository and app.",
+        "description": "Regex over the configured workload identity. Identity names are not unique humans; interpret them with source repository and app. Metric panels count an exchange under its identity only once a valid trust policy is found, so any filter other than .* hides earlier rejections.",
         "hide": 0,
         "label": "Identity",
         "name": "identity",

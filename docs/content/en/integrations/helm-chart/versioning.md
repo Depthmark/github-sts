@@ -1,6 +1,6 @@
 ---
 title: Versioning
-description: How to pin the chart, how chart releases are produced, and where the supported version combinations are published.
+description: How to pin the chart, how chart releases are produced, and which server version a chart deploys.
 weight: 8
 translationKey: helm-chart-versioning
 ---
@@ -44,4 +44,4 @@ The release workflow authenticates to GitHub with [github-sts-action]({{< relref
 
 ## Which server release to run against
 
-Verified combinations of server, chart, and action releases are published in [Compatibility]({{< relref "/integrations/compatibility" >}}). Check that page before upgrading one component on its own, particularly before overriding `image.tag` away from the chart's `appVersion`.
+The server and the chart are tested together at one version. Read [Compatibility]({{< relref "/integrations/compatibility" >}}) before you override `image.tag` with a version other than the chart's `appVersion`.

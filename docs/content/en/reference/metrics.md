@@ -68,6 +68,14 @@ The `method` label takes one of ten values: `CONNECT`, `DELETE`, `GET`, `HEAD`, 
 | `githubsts_token_exchange_duration_seconds` | Histogram | Exchange latency by github_app, github_app_instance, scope, identity, issuer |
 | `githubsts_oidc_validation_errors_total` | Counter | OIDC failures by issuer, reason |
 
+These labels carry only values the server knows, so a caller cannot add a series by inventing one, with or without a token:
+
+- `scope` and `identity` are `unknown` until the exchange reaches a valid trust policy. An `oidc_invalid`, `jti_replay`, `policy_not_found` or `trust_policy_invalid` result never names them.
+- `github_app` is `unknown` until the request resolves to a configured app.
+- `issuer` is `unknown` when no token was verified. In `githubsts_oidc_validation_errors_total`, it names any issuer listed in `oidc.allowed_issuers`, even when the signature is refused.
+
+To see what a refused caller asked for, read the `scope`, `identity` and `error_reason` fields of the [audit log]({{< relref "/integrations/monitor-usage#audit-log" >}}).
+
 ## JTI replay prevention
 
 | Metric | Type | Description |

@@ -11,9 +11,10 @@ on:
       # consumers point their editors at.
       - internal/policy/yaml/schema_v1.json
       - Makefile
-      # A release changes this file and nothing under docs/, and the `version`
-      # shortcode renders it.
-      - .release-please-manifest.json
+      # The `action` shortcode renders its github-sts-action pin.
+      - .github/workflows/release-please.yml
+  # release.yml starts this once a release is published. The release commit must
+  # not: the site would name an image and a chart that do not exist yet.
   workflow_dispatch:
 
 permissions: {}

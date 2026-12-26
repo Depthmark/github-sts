@@ -43,7 +43,7 @@ migration. Les revendications distinctes d'identifiants immuables restent
 obligatoires. Cette fonctionnalité concerne uniquement GitHub.com et n'est pas
 disponible sur GitHub Enterprise Server.
 
-### Obtenir les identifiants immuables du propriétaire et du dépôt
+### Obtenir les identifiants immuables du propriétaire et du dépôt {#getting-the-immutable-owner-and-repository-ids}
 
 Les politiques de confiance (`github.sources[]` / `github.target`, voir
 [Politiques de confiance]({{< relref "/concepts/trust-policies" >}})) et les

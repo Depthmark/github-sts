@@ -158,7 +158,8 @@ func Validate(ctx context.Context, tokenString string, allowedIssuers []string) 
 		return nil, fmt.Errorf("token missing issuer claim")
 	}
 
-	// Check issuer allowlist.
+	// Check issuer allowlist. Until it passes, the issuer is whatever the caller
+	// wrote and stays out of the label: a series is never removed.
 	if len(allowedIssuers) > 0 {
 		allowed := false
 		for _, a := range allowedIssuers {
@@ -168,11 +169,11 @@ func Validate(ctx context.Context, tokenString string, allowedIssuers []string) 
 			}
 		}
 		if !allowed {
-			metrics.OIDCValidationErrors.WithLabelValues(issuer, "issuer_not_allowed").Inc()
+			metrics.OIDCValidationErrors.WithLabelValues("unknown", "issuer_not_allowed").Inc()
 			return nil, fmt.Errorf("issuer %q not in allowed list", issuer)
 		}
 	} else {
-		metrics.OIDCValidationErrors.WithLabelValues(issuer, "no_issuers_configured").Inc()
+		metrics.OIDCValidationErrors.WithLabelValues("unknown", "no_issuers_configured").Inc()
 		return nil, fmt.Errorf("no allowed issuers configured")
 	}
 
