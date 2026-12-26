@@ -1,7 +1,8 @@
 ---
 title: Opérations
+linkTitle: Exploitation
 description: Déployez, exploitez et maintenez github-sts en production.
-weight: 4
+weight: 5
 translationKey: operations
 translationStatus: pending-review
 ---

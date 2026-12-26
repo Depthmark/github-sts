@@ -70,8 +70,3 @@ translationKey: home
     </div>
   </div>
 </section>
-
-<footer class="gg-landing__footer">
-  <span>© 2026 Depthmark · MIT License</span>
-  <span>Part of the Depthmark GitHub Governance family</span>
-</footer>

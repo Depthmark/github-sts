@@ -1,7 +1,7 @@
 ---
 title: Référence
 description: Contrats techniques stables et complets pour l'API, la configuration, les variables d'environnement et les métriques de github-sts.
-weight: 3
+weight: 6
 translationKey: reference
 translationStatus: pending-review
 ---

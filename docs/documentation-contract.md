@@ -1,7 +1,7 @@
 # Documentation Contract
 
-Version: 3.0.0
-Last updated: 2026-12-25
+Version: 3.1.0
+Last updated: 2026-12-26
 
 This contract defines the shared documentation standards for the github-sts ecosystem:
 **github-sts**, which holds the server and its Helm chart, and **github-sts-action**.
@@ -9,8 +9,9 @@ This contract defines the shared documentation standards for the github-sts ecos
 ## Repository Roles
 
 There is one published site. `Depthmark/github-sts` is the **site repository**:
-it owns `hugo.yaml`, the theme, the layouts, the navigation, the deploy
-workflow, and the domain. `github-sts-action` is a **satellite**: it owns the
+it owns `hugo.yaml`, the layouts, the navigation, the deploy workflow, and the
+domain. Its theme is the [kit](https://github.com/Depthmark/depthmark.github.io/tree/main/kit)
+that every Depthmark site shares. `github-sts-action` is a **satellite**: it owns the
 words for its own component and ships them as a content-only Hugo module that
 the site repository mounts.
 
@@ -45,6 +46,7 @@ mounting its per-language content into a subsection of `content/integrations/`:
 ```yaml
 module:
   imports:
+    - path: github.com/Depthmark/depthmark.github.io/kit
     - path: github.com/imfing/hextra
     - path: github.com/Depthmark/github-sts-action
       mounts:
@@ -362,6 +364,12 @@ Synchronized on: {date}
 > must no longer have. Re-sync it before the next satellite release.
 
 ## Changelog
+
+### 3.1.0 (2026-12-26)
+
+- The theme, header, footer, fonts and colours come from the kit that every
+  Depthmark site shares. `docs/go.mod` pins a commit of its default branch,
+  because the kit publishes no tag.
 
 ### 3.0.0 (2026-12-25)
 

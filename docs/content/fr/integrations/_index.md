@@ -1,7 +1,7 @@
 ---
 title: Intégrations
 description: Comment github-sts, le chart Helm et la GitHub Action fonctionnent ensemble.
-weight: 6
+weight: 3
 translationKey: integrations
 translationStatus: pending-review
 ---

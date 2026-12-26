@@ -1,7 +1,7 @@
 ---
 title: Reference
 description: Stable, complete technical contracts for the github-sts API, configuration, environment variables, and metrics.
-weight: 3
+weight: 6
 translationKey: reference
 ---
 

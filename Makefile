@@ -36,6 +36,12 @@ ACTION_DOCS ?=
 
 ACTION_MODULE := github.com/Depthmark/github-sts-action
 
+# The header, footer, fonts and colours shared by every Depthmark site. To try a
+# local change to them, point this at the kit/ directory of that repository.
+SITE_KIT ?=
+
+KIT_MODULE := github.com/Depthmark/depthmark.github.io/kit
+
 # Each satellite with a local checkout contributes one "module -> path" pair and
 # is exempted from the pin guard. Hugo takes the pairs comma separated.
 SATELLITE_REPLACEMENTS :=
@@ -45,6 +51,11 @@ ifneq ($(strip $(ACTION_DOCS)),)
 SATELLITE_REPLACEMENTS := $(SATELLITE_REPLACEMENTS),$(ACTION_MODULE) -> $(abspath $(ACTION_DOCS))
 SATELLITE_REPLACED := $(SATELLITE_REPLACED) $(ACTION_MODULE)
 SATELLITE_CHECKOUTS := $(SATELLITE_CHECKOUTS) $(ACTION_MODULE):$(abspath $(ACTION_DOCS))
+endif
+ifneq ($(strip $(SITE_KIT)),)
+SATELLITE_REPLACEMENTS := $(SATELLITE_REPLACEMENTS),$(KIT_MODULE) -> $(abspath $(SITE_KIT))
+SATELLITE_REPLACED := $(SATELLITE_REPLACED) $(KIT_MODULE)
+SATELLITE_CHECKOUTS := $(SATELLITE_CHECKOUTS) $(KIT_MODULE):$(abspath $(SITE_KIT))
 endif
 
 ifneq ($(strip $(SATELLITE_REPLACEMENTS)),)
@@ -190,16 +201,17 @@ docs-satellites:
 	  if [ ! -f "$$dir/go.mod" ] || ! grep -q "^module $$mod$$" "$$dir/go.mod" 2>/dev/null; then \
 	    echo "error: $$dir does not look like a checkout of $$mod."; \
 	    echo ""; \
-	    echo "  Point this at the repository ROOT, not its docs/ directory."; \
-	    echo "  The Hugo module is the repository; the mount reaches into docs/content."; \
+	    echo "  Point ACTION_DOCS at the repository ROOT, not its docs/ directory: the"; \
+	    echo "  mount reaches into docs/content. Point SITE_KIT at the kit/ directory."; \
 	    echo "  Expected $$dir/go.mod to declare: module $$mod"; \
 	    exit 1; \
 	  fi; \
 	done
-	@for m in $$(grep -oE 'path: (github\.com/Depthmark/[a-z-]+)' docs/hugo.yaml | awk '{print $$2}' | sort -u); do \
+	@for m in $$(grep -oE 'path: (github\.com/Depthmark/[a-z./-]+)' docs/hugo.yaml | awk '{print $$2}' | sort -u); do \
 	  case " $(SATELLITE_REPLACED) " in *" $$m "*) continue;; esac; \
 	  if grep -q "$$m " docs/go.mod; then continue; fi; \
 	  var=ACTION_DOCS; repo=github-sts-action; \
+	  if [ "$$m" = "$(KIT_MODULE)" ]; then var=SITE_KIT; repo=depthmark.github.io/kit; fi; \
 	  dir=""; \
 	  for c in "../$$repo" "../../$$repo" "../../$$repo-worktree"/*/ "../../../$$repo"; do \
 	    if [ -f "$$c/go.mod" ] && grep -q "^module $$m$$" "$$c/go.mod" 2>/dev/null; then \

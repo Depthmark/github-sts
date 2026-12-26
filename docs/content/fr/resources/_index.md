@@ -1,7 +1,7 @@
 ---
 title: Ressources
 description: Informations sur le projet, journaux de modifications, guides de contribution et signalement de sécurité.
-weight: 5
+weight: 7
 translationKey: resources
 translationStatus: pending-review
 ---
