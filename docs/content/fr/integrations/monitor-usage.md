@@ -25,7 +25,7 @@ rate(githubsts_jti_replay_attempts_total[5m]) > 0
 Voir [Métriques](../../reference/metrics/) pour la liste complète : métriques HTTP, d'échange, JTI,
 de politique, d'API GitHub et d'accessibilité, ainsi que les requêtes d'alerte recommandées.
 
-## Journal d'audit
+## Journal d'audit {#audit-log}
 
 Chaque échange de jeton produit une entrée de journal d'audit structurée :
 

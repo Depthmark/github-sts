@@ -120,10 +120,10 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "label_values({__name__=~\"githubsts_app_pool_instances|githubsts_github_reachable|githubsts_token_exchanges_total|githubsts_github_tokens_issued_total\",namespace=~\"$namespace\",github_app!=\"\"}, github_app)",
+        "definition": "label_values({__name__=~\"githubsts_app_pool_instances|githubsts_github_reachable|githubsts_token_exchanges_total|githubsts_github_tokens_issued_total\",namespace=~\"$namespace\",github_app!~\"|unknown\"}, github_app)",
         "query": {
           "qryType": 1,
-          "query": "label_values({__name__=~\"githubsts_app_pool_instances|githubsts_github_reachable|githubsts_token_exchanges_total|githubsts_github_tokens_issued_total\",namespace=~\"$namespace\",github_app!=\"\"}, github_app)",
+          "query": "label_values({__name__=~\"githubsts_app_pool_instances|githubsts_github_reachable|githubsts_token_exchanges_total|githubsts_github_tokens_issued_total\",namespace=~\"$namespace\",github_app!~\"|unknown\"}, github_app)",
           "refId": "Prometheus-app-Variable-Query"
         },
         "current": {
