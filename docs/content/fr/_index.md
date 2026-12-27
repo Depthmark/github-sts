@@ -71,8 +71,3 @@ translationStatus: pending-review
     </div>
   </div>
 </section>
-
-<footer class="gg-landing__footer">
-  <span>© 2026 Depthmark · Licence MIT</span>
-  <span>Fait partie de la famille Depthmark GitHub Governance</span>
-</footer>

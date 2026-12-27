@@ -23,55 +23,12 @@ module:
     - source: ../.github/workflows/release-please.yml
       target: assets/action-pin.yml
   imports:
+    # Theme, header, footer, fonts, colours and logos shared with the main
+    # Depthmark site.
+    - path: github.com/Depthmark/depthmark.github.io/kit
+    # The kit imports it too. Listed because Hugo reads go.mod only while some
+    # import is a module: with a local kit alone, it would fetch the newest Hextra.
     - path: github.com/imfing/hextra
-
-menu:
-  main:
-    - identifier: sectionGetStarted
-      name: Get Started
-      pageRef: /get-started
-      weight: 1
-    - identifier: sectionConcepts
-      name: Concepts
-      pageRef: /concepts
-      weight: 2
-    - identifier: sectionIntegrations
-      name: Integrations
-      pageRef: /integrations
-      weight: 3
-    - identifier: sectionIssuers
-      name: OIDC Issuers
-      pageRef: /oidc-issuers
-      weight: 4
-    - identifier: sectionOperations
-      name: Operations
-      pageRef: /operations
-      weight: 5
-    - identifier: sectionReference
-      name: Reference
-      pageRef: /reference
-      weight: 6
-    - identifier: sectionResources
-      name: Resources
-      pageRef: /resources
-      weight: 7
-    # Hextra renders the navbar search box only for a menu entry of type "search".
-    # Without this entry the flexsearch index is built but never reachable above
-    # the md breakpoint, because the only other search box lives in the
-    # mobile-only sidebar drawer.
-    - identifier: search
-      name: Search
-      weight: 8
-      params:
-        type: search
-    - identifier: theme-toggle
-      weight: 9
-      params:
-        type: theme-toggle
-    - identifier: language-switch
-      weight: 10
-      params:
-        type: language-switch
 
 languages:
   en:
@@ -99,37 +56,19 @@ markup:
     noClasses: false
 
 params:
-  # Hextra reads only `default` and `displayToggle` under params.theme.
-  # Logo, footer, pagination, code copy, and search are configured in their
-  # own blocks below.
-  theme:
-    default: system
-    displayToggle: true
+  # Names the project in the shared header, which then shows the docs row.
+  project: github-sts
+
+  # Google Search Console. Removing this un-verifies the property.
+  googleSiteVerification: qlBHk80vQIUmiuJdW3Z55h4LbttxSmaFiIQFomnaMg0
 
   editURL:
     enable: true
     base: https://github.com/Depthmark/github-sts/edit/main/docs
 
-  navbar:
-    displayTitle: false
-    displayLogo: true
-    logo:
-      path: images/logo.svg
-      width: 240
-      height: 56
-
-  footer:
-    enable: true
-    displayCopyright: true
-    displayPoweredBy: true
-    width: normal
-
   mermaid:
     enable: true
     theme: default
-
-  page:
-    width: normal
 
   search:
     enable: true

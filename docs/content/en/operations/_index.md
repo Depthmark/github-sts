@@ -1,7 +1,7 @@
 ---
 title: Operations
 description: Deploy, operate, and maintain github-sts in production.
-weight: 4
+weight: 5
 translationKey: operations
 ---
 

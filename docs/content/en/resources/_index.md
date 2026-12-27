@@ -1,7 +1,7 @@
 ---
 title: Resources
 description: Project-wide information, changelogs, contribution guides, and security reporting.
-weight: 5
+weight: 7
 translationKey: resources
 ---
 

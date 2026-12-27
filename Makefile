@@ -21,6 +21,15 @@ HUGO_SOURCE ?= docs
 # deploy, so the mismatch is worth surfacing early.
 HUGO_VERSION := $(shell cat docs/.hugo-version 2>/dev/null)
 
+# To try a local change to the header, footer, fonts and colours that every
+# Depthmark site shares, point this at the kit/ directory of depthmark.github.io.
+ifdef SITE_KIT
+ifeq ($(realpath $(SITE_KIT)/go.mod),)
+$(error SITE_KIT=$(SITE_KIT) does not look like a checkout of the kit: it must be the kit/ directory itself)
+endif
+export HUGO_MODULE_REPLACEMENTS := github.com/Depthmark/depthmark.github.io/kit -> $(realpath $(SITE_KIT))
+endif
+
 # Build all packages
 build:
 	go build ./...

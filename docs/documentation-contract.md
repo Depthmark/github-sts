@@ -1,7 +1,7 @@
 # Documentation Contract
 
-Version: 4.0.0
-Last updated: 2026-12-25
+Version: 4.1.0
+Last updated: 2026-12-26
 
 This contract defines the shared documentation standards for the github-sts ecosystem:
 **github-sts**, which holds the server and its Helm chart, and **github-sts-action**.
@@ -10,8 +10,10 @@ This contract defines the shared documentation standards for the github-sts ecos
 
 `Depthmark/github-sts` holds the whole site: the server's pages, the pages of its
 Helm chart, and the pages of `github-sts-action`. The site imports no page from
-another repository, and `docs/go.mod` requires the theme alone. One pull request
-changes a page, and the same checks read every page.
+another repository, and `docs/go.mod` requires the theme alone: the
+[kit](https://github.com/Depthmark/depthmark.github.io/tree/main/kit) that every
+Depthmark site shares, and Hextra, which it builds on. One pull request changes a
+page, and the same checks read every page.
 
 | Component | Code | Pages |
 |---|---|---|
@@ -175,6 +177,12 @@ One rule is still enforced by review rather than by a script:
 3. `release.yml` deploys the site after it publishes the release.
 
 ## Changelog
+
+### 4.1.0 (2026-12-26)
+
+- The theme, header, footer, fonts and colours come from the kit that every
+  Depthmark site shares. `docs/go.mod` pins a commit of its default branch,
+  because the kit publishes no tag.
 
 ### 4.0.0 (2026-12-25)
 
