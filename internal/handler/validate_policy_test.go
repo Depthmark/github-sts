@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -108,6 +109,48 @@ func TestPolicyValidationHandler_PolicyOverThePatternLimitStaysSmall(t *testing.
 				t.Errorf("body = %.200s, want it to contain %q", w.Body.String(), want)
 			}
 		}
+	}
+}
+
+// policyOfKeys is a policy of distinct keys. The YAML decoder compares every key
+// with every other one: 1 MB of them held a CPU core for 107 seconds.
+func policyOfKeys(count int) string {
+	var b strings.Builder
+	for i := range count {
+		fmt.Fprintf(&b, "k%d: 1\n", i)
+	}
+	return b.String()
+}
+
+// One diagnostic proves the policy was refused before it was decoded or
+// linted: the linter answers one diagnostic per unknown key.
+func TestPolicyValidationHandler_PolicyOverASizeLimit(t *testing.T) {
+	tests := []struct {
+		name   string
+		policy string
+		want   string
+	}{
+		{name: "bytes", policy: policyOfKeys(10_000), want: "limit of 32768 bytes"},
+		{name: "keys", policy: policyOfKeys(101), want: "limit of 100 keys"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			NewPolicyValidationHandler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sts/v1/trust-policy/validate",
+				strings.NewReader(tt.policy)))
+
+			if w.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422; body=%.200s", w.Code, w.Body.String())
+			}
+			resp := decodeValidationResponse(t, w.Body.Bytes())
+			if len(resp.Diagnostics) != 1 {
+				t.Fatalf("diagnostics = %d, want 1", len(resp.Diagnostics))
+			}
+			got := resp.Diagnostics[0]
+			if got.Code != DiagnosticPolicyValidationError || !strings.Contains(got.Message, tt.want) {
+				t.Errorf("diagnostic = %s %q, want %s naming the %s", got.Code, got.Message, DiagnosticPolicyValidationError, tt.want)
+			}
+		})
 	}
 }
 

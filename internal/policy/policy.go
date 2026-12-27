@@ -6,6 +6,7 @@ package policy
 import (
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -26,6 +27,20 @@ const githubActionsIssuer = "https://token.actions.githubusercontent.com"
 // few KB makes the broker allocate gigabytes. A usual subject_pattern takes
 // about 50 steps.
 const maxPatternSteps = 10_000
+
+// Decoding a policy compares every key of a mapping with every other one, and
+// again for each alias of that mapping. Without these limits 1 MB of keys holds
+// a CPU core for minutes, and without the second one 32 KB of keys and aliases
+// holds it for seconds. A usual policy is under 1 KB, and the largest mapping of
+// the published schema, permissions, has 55 keys.
+const (
+	maxPolicyBytes = 32 << 10
+	maxMappingKeys = 100
+)
+
+// ErrPolicyTooLarge is in the chain of the ValidationError ParsePolicy returns
+// for a policy it refused without decoding it.
+var ErrPolicyTooLarge = errors.New("the policy is too large")
 
 // ValidationError identifies a trust-policy definition that is syntactically
 // or structurally invalid. Callers should distinguish it from upstream fetch
@@ -185,6 +200,15 @@ func ValidResolution(m Resolution) bool {
 // ParsePolicy parses a YAML trust policy from raw bytes. See Validate for
 // declaredGitHubIssuers.
 func ParsePolicy(data []byte, declaredGitHubIssuers ...string) (*TrustPolicy, error) {
+	if len(data) > maxPolicyBytes {
+		return nil, validationErrorf("%w: over the limit of %d bytes", ErrPolicyTooLarge, maxPolicyBytes)
+	}
+	// A Node keeps aliases as they are and compares no keys. Decode reports the
+	// syntax errors, so this one is dropped.
+	var root yaml.Node
+	if yaml.Unmarshal(data, &root) == nil && hasLargeMapping(&root) {
+		return nil, validationErrorf("%w: a mapping is over the limit of %d keys", ErrPolicyTooLarge, maxMappingKeys)
+	}
 	var p TrustPolicy
 	if err := yamlstrict.Decode(data, &p); err != nil {
 		return nil, validationErrorf("parsing trust policy YAML: %w", err)
@@ -193,6 +217,13 @@ func ParsePolicy(data []byte, declaredGitHubIssuers ...string) (*TrustPolicy, er
 		return nil, err
 	}
 	return &p, nil
+}
+
+// hasLargeMapping reports whether a mapping under n is over maxMappingKeys. A
+// mapping node holds its keys and values in turn.
+func hasLargeMapping(n *yaml.Node) bool {
+	return n.Kind == yaml.MappingNode && len(n.Content) > 2*maxMappingKeys ||
+		slices.ContainsFunc(n.Content, hasLargeMapping)
 }
 
 // EvalResult contains the outcome of a policy evaluation.

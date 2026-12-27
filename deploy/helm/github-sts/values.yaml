@@ -1005,7 +1005,7 @@ tracing:
     # comma-separated `key=value` pairs, e.g. `api-key=abc,x-tenant=acme`.
     key: "otlp-headers"
 
-# Per-IP rate limiting on the /sts/exchange endpoint
+# Per-IP rate limiting on /sts/exchange and /sts/v1/trust-policy/validate
 rateLimit:
   # -- Enable per-IP rate limiting
   enabled: false

@@ -99,7 +99,7 @@ With a key in Vault Transit, github-sts reads everything from the `vault` block 
 
 | Variable | Default | Description |
 |---|---|---|
-| `GITHUBSTS_RATE_LIMIT_ENABLED` | `false` | Enable per-IP rate limiting on `/sts/exchange` |
+| `GITHUBSTS_RATE_LIMIT_ENABLED` | `false` | Enable per-IP rate limiting on `/sts/exchange` and `/sts/v1/trust-policy/validate`, with one budget for both |
 | `GITHUBSTS_RATE_LIMIT_RATE` | `10` | Requests per second per IP |
 | `GITHUBSTS_RATE_LIMIT_BURST` | `20` | Maximum burst size per IP |
 | `GITHUBSTS_RATE_LIMIT_EXEMPT_CIDRS` | n/a | CIDR ranges exempt from rate limiting |

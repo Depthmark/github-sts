@@ -173,7 +173,7 @@ metrics:
   reachability_probe_enabled: true
   reachability_probe_interval: 30s  # Probe GitHub API reachability
 
-# Per-IP rate limiting on the /sts/exchange endpoint
+# Per-IP rate limiting on /sts/exchange and /sts/v1/trust-policy/validate
 rate_limit:
   enabled: false                    # Enable per-IP rate limiting
   rate: 10                          # Requests per second per IP

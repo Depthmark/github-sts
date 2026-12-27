@@ -102,8 +102,9 @@ func newRoutingTestHandler(t *testing.T) http.Handler {
 }
 
 // newChainTestHandler is newRoutingTestHandler with the logger New gets, and
-// it returns the registry New registered its metrics into.
-func newChainTestHandler(t *testing.T, slogger *slog.Logger) (http.Handler, *prometheus.Registry) {
+// it returns the registry New registered its metrics into. Each option changes
+// the settings before New reads them.
+func newChainTestHandler(t *testing.T, slogger *slog.Logger, options ...func(*config.Settings)) (http.Handler, *prometheus.Registry) {
 	t.Helper()
 	// metrics.Register panics on a second call against one registry, and New
 	// calls it, so every server here registers into its own.
@@ -126,6 +127,9 @@ func newChainTestHandler(t *testing.T, slogger *slog.Logger) (http.Handler, *pro
 		Policy:            config.PolicyConfig{BasePath: ".github/sts", CacheTTL: time.Minute},
 		BundleEnforcement: config.BundleEnforcementOptional,
 		Audit:             config.AuditConfig{BufferSize: 1},
+	}
+	for _, option := range options {
+		option(cfg)
 	}
 	srv, err := New(cfg, slogger)
 	if err != nil {

@@ -27,15 +27,11 @@ func allocatedBytes(f func()) uint64 {
 	return after.TotalAlloc - before.TotalAlloc
 }
 
-// longClaimName fills the policy with few claims: yaml.v3 compares every pair of
-// keys, so 1 MB of short names takes seconds to decode.
-func longClaimName(i int) string { return fmt.Sprintf("c%0250d", i) }
-
 func claimPatterns(count int, pattern string) string {
 	var b strings.Builder
 	b.WriteString("claim_pattern:\n")
 	for i := range count {
-		fmt.Fprintf(&b, "  %s: '%s'\n", longClaimName(i), pattern)
+		fmt.Fprintf(&b, "  c%03d: '%s'\n", i, pattern)
 	}
 	return b.String()
 }
@@ -58,14 +54,14 @@ func TestParsePolicy_RefusesPatternsOverTheLimit(t *testing.T) {
 			field:     "subject_pattern",
 		},
 		{
-			name:      "1 MB of small counted patterns",
-			selectors: claimPatterns(3800, "(?:aaa){1000}"),
-			field:     "claim_pattern for \"" + longClaimName(3) + "\"",
+			name:      "100 small counted patterns",
+			selectors: claimPatterns(100, "(?:aaa){1000}"),
+			field:     `claim_pattern for "c003"`,
 		},
 		{
 			// Each \pL is one step, but 5 KB once parsed.
-			name:      "1 MB of Unicode classes",
-			selectors: "subject_pattern: '" + strings.Repeat(`\pL`, 340_000) + "'\n",
+			name:      "30 KB of Unicode classes",
+			selectors: "subject_pattern: '" + strings.Repeat(`\pL`, 10_000) + "'\n",
 			field:     "subject_pattern",
 		},
 		{
