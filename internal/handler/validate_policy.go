@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -121,6 +122,17 @@ func readValidationContent(r *http.Request) (string, error) {
 }
 
 func validatePolicyContent(content string, declaredGitHubIssuers []string) PolicyValidationResponse {
+	// First, because the linter answers one diagnostic per unknown field: a
+	// policy over the size limit would get a reply 30 times its size.
+	pol, policyErr := policy.ParsePolicy([]byte(content), declaredGitHubIssuers...)
+	if errors.Is(policyErr, policy.ErrPolicyTooLarge) {
+		return PolicyValidationResponse{Valid: false, Diagnostics: []PolicyDiagnostic{{
+			Severity: "error",
+			Code:     DiagnosticPolicyValidationError,
+			Message:  policyErr.Error(),
+		}}}
+	}
+
 	diagnostics := make([]PolicyDiagnostic, 0)
 	var root yaml.Node
 	if err := yaml.Unmarshal([]byte(content), &root); err != nil {
@@ -140,12 +152,11 @@ func validatePolicyContent(content string, declaredGitHubIssuers []string) Polic
 	}
 	diagnostics = append(diagnostics, lintPolicyShape(doc)...)
 
-	pol, err := policy.ParsePolicy([]byte(content), declaredGitHubIssuers...)
-	if err != nil {
+	if policyErr != nil {
 		diagnostics = append(diagnostics, PolicyDiagnostic{
 			Severity: "error",
 			Code:     DiagnosticPolicyValidationError,
-			Message:  err.Error(),
+			Message:  policyErr.Error(),
 		})
 	}
 	valid := true

@@ -485,7 +485,7 @@ Le Secret est en dehors du chart rendu : le modifier ne déclenche donc pas de r
 
 | Valeur | Défaut | Effet |
 |---|---|---|
-| `rateLimit.enabled` | `false` | Active la limitation de débit par IP sur `/sts/exchange`. |
+| `rateLimit.enabled` | `false` | Active la limitation de débit par IP sur `/sts/exchange` et `/sts/v1/trust-policy/validate`, avec un budget commun. |
 | `rateLimit.rate` | `10` | Requêtes par seconde et par IP en régime établi. |
 | `rateLimit.burst` | `20` | Tolérance de rafale par IP. |
 | `rateLimit.exemptCidrs` | `[]` | Plages CIDR exemptées de la limite. N'exemptez que des plages que vous maîtrisez : la limite s'appuie sur l'IP du client, laquelle n'est fiable que dans la mesure où `server.trustForwardedHeaders` le permet. |

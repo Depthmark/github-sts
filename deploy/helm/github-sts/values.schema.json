@@ -1280,7 +1280,7 @@
     },
     "rateLimit": {
       "additionalProperties": false,
-      "description": "Per-IP rate limiting on the /sts/exchange endpoint",
+      "description": "Per-IP rate limiting on /sts/exchange and /sts/v1/trust-policy/validate",
       "properties": {
         "burst": {
           "default": 20,

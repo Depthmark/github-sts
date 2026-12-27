@@ -500,35 +500,47 @@ func (staticTokenProvider) GetInstallationToken(context.Context, string, map[str
 	return "test-token", "", nil
 }
 
-func TestExchange_PolicyOverThePatternLimit(t *testing.T) {
-	repository := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(policyOverThePatternLimit()))
-	}))
-	defer repository.Close()
-	loader := policy.NewGitHubLoader(map[string]policy.TokenProvider{"test-app": staticTokenProvider{}},
-		nil, nil, repository.URL, "", time.Minute, nil, nil)
-	app := &mockExchangeApp{target: github.TargetIdentity{
-		Scope: "org/target", Owner: "org", OwnerID: "1001", Repository: "target", RepositoryID: "3001",
-	}}
-	al := &recordingAuditLogger{}
-	h := authorizedExchangeHandler(app, &mockPolicyLoader{}, al)
-	h.policyLoader = loader
-
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, authorizedExchangeRequest())
-
-	assertErrorCode(t, w, http.StatusForbidden, CodeTrustPolicyInvalid)
-	if app.mintCalls != 0 {
-		t.Fatalf("mint calls = %d, want 0", app.mintCalls)
+func TestExchange_PolicyOverALimit(t *testing.T) {
+	tests := []struct {
+		name   string
+		policy string
+		want   []string
+	}{
+		{name: "patterns", policy: policyOverThePatternLimit(), want: []string{"subject_pattern", "limit of 10000 steps"}},
+		{name: "size", policy: policyOfKeys(10_000), want: []string{"limit of 32768 bytes"}},
 	}
-	event := al.lastEvent()
-	if event.Result != audit.ResultPolicyInvalid {
-		t.Errorf("audit result = %q, want %q", event.Result, audit.ResultPolicyInvalid)
-	}
-	for _, want := range []string{"subject_pattern", "limit of 10000 steps"} {
-		if !strings.Contains(event.ErrorReason, want) {
-			t.Errorf("audit error reason = %.200q, want it to contain %q", event.ErrorReason, want)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.policy))
+			}))
+			defer repository.Close()
+			loader := policy.NewGitHubLoader(map[string]policy.TokenProvider{"test-app": staticTokenProvider{}},
+				nil, nil, repository.URL, "", time.Minute, nil, nil)
+			app := &mockExchangeApp{target: github.TargetIdentity{
+				Scope: "org/target", Owner: "org", OwnerID: "1001", Repository: "target", RepositoryID: "3001",
+			}}
+			al := &recordingAuditLogger{}
+			h := authorizedExchangeHandler(app, &mockPolicyLoader{}, al)
+			h.policyLoader = loader
+
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, authorizedExchangeRequest())
+
+			assertErrorCode(t, w, http.StatusForbidden, CodeTrustPolicyInvalid)
+			if app.mintCalls != 0 {
+				t.Fatalf("mint calls = %d, want 0", app.mintCalls)
+			}
+			event := al.lastEvent()
+			if event.Result != audit.ResultPolicyInvalid {
+				t.Errorf("audit result = %q, want %q", event.Result, audit.ResultPolicyInvalid)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(event.ErrorReason, want) {
+					t.Errorf("audit error reason = %.200q, want it to contain %q", event.ErrorReason, want)
+				}
+			}
+		})
 	}
 }
 

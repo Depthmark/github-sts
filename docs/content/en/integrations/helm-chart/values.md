@@ -484,7 +484,7 @@ The Secret is outside the rendered chart, so changing it does not trigger a roll
 
 | Value | Default | Effect |
 |---|---|---|
-| `rateLimit.enabled` | `false` | Enables per-IP rate limiting on `/sts/exchange`. |
+| `rateLimit.enabled` | `false` | Enables per-IP rate limiting on `/sts/exchange` and `/sts/v1/trust-policy/validate`, with one budget for both. |
 | `rateLimit.rate` | `10` | Sustained requests per second per IP. |
 | `rateLimit.burst` | `20` | Burst allowance per IP. |
 | `rateLimit.exemptCidrs` | `[]` | CIDR ranges exempt from the limit. Exempt only ranges you control: the limit is keyed on the client IP, which is only as trustworthy as `server.trustForwardedHeaders` makes it. |

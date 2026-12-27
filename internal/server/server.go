@@ -389,10 +389,13 @@ func newServer(cfg *config.Settings, slogger *slog.Logger, openKey keyOpener) (*
 	)
 	exchangeHandler.SetGitHubIssuers(githubIssuers)
 
-	// Wrap exchange handler with rate limiting if enabled.
+	// Rate limit, if enabled, the two routes where a caller with no token can
+	// make the broker work. They share one budget per address.
 	var exchangeH http.Handler = exchangeHandler
+	var validateH http.Handler = handler.NewPolicyValidationHandler(githubIssuerURLs...)
 	if s.ipRateLimiter != nil {
 		exchangeH = rateLimitMiddleware(exchangeH, s.ipRateLimiter, cfg.Server.TrustForwardedHeaders)
+		validateH = rateLimitMiddleware(validateH, s.ipRateLimiter, cfg.Server.TrustForwardedHeaders)
 	}
 
 	// Register routes. The API routes carry no method on purpose: each
@@ -404,7 +407,7 @@ func newServer(cfg *config.Settings, slogger *slog.Logger, openKey keyOpener) (*
 	// Trust-policy schema, served from the loaded bundle. 503 when
 	// bundle integration is disabled; see SchemaHandler for codes.
 	mux.Handle("/sts/v1/trust-policy.json", handler.NewSchemaHandler(bundleMgr))
-	mux.Handle("/sts/v1/trust-policy/validate", handler.NewPolicyValidationHandler(githubIssuerURLs...))
+	mux.Handle("/sts/v1/trust-policy/validate", validateH)
 	// /health includes bundle status when the integration is enabled.
 	// liveBundleMgr is nil when bundle.enabled=false; HealthHandler
 	// degrades gracefully in that case (just returns status: ok).

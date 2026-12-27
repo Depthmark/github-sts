@@ -98,7 +98,7 @@ Avec une clé dans Vault Transit, github-sts lit tout dans le bloc `vault` de l'
 
 | Variable | Par défaut | Description |
 |---|---|---|
-| `GITHUBSTS_RATE_LIMIT_ENABLED` | `false` | Activer la limitation de débit par IP sur `/sts/exchange` |
+| `GITHUBSTS_RATE_LIMIT_ENABLED` | `false` | Activer la limitation de débit par IP sur `/sts/exchange` et `/sts/v1/trust-policy/validate`, avec un budget commun |
 | `GITHUBSTS_RATE_LIMIT_RATE` | `10` | Requêtes par seconde par IP |
 | `GITHUBSTS_RATE_LIMIT_BURST` | `20` | Taille maximale de rafale par IP |
 | `GITHUBSTS_RATE_LIMIT_EXEMPT_CIDRS` | — | Plages CIDR exemptées de la limitation de débit |

@@ -141,6 +141,10 @@ at exchange time:
   counted repeat multiplies what it repeats: `(?:abc){1000}` takes 3,000 steps,
   where a usual `subject_pattern` takes about 50. The exchange then returns
   `403` with `trust_policy_invalid`, and the audit event names the limit.
+- **File size.** The broker refuses a policy over 32 KB (32,768 bytes), or with
+  a mapping of more than 100 keys, before it decodes it, so that one policy
+  cannot hold its CPU. The exchange then returns `403` with
+  `trust_policy_invalid`, and the audit event names the limit.
 - **Real identifiers.** `owner_id` and `repository_id` are checked for shape,
   not for existence. A typo that stays numeric passes the schema and then fails
   to match the presented token.
