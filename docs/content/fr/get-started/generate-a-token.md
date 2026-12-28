@@ -22,18 +22,29 @@ Exemple minimal pour un workflow GitHub Actions sur `main` :
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject: repo:myorg/myrepo:ref:refs/heads/main
+claim_pattern:
+  ref: refs/heads/main
 audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
   pull_requests: write
 ```
 
+Remplacez les identifiants d'exemple par les identifiants immuables du propriétaire et du dépôt de `myorg`/`myrepo`. Consultez [Émetteurs OIDC → Obtenir les identifiants immuables du propriétaire et du dépôt](../../oidc-issuers/github-actions/#getting-the-immutable-owner-and-repository-ids). Les dépôts sources GitHub.com doivent activer les revendications de sujet immuables, sauf si la posture de migration dégradée et explicite du serveur est temporairement choisie.
+
 > **`audience` est obligatoire**, et doit correspondre à l'audience que la charge de travail demande
 > dans son jeton OIDC. C'est ce qui lie un jeton à *ce* déploiement github-sts et à aucun autre.
 > Voir [Émetteurs OIDC](../../oidc-issuers/) pour savoir comment les jetons de chaque fournisseur
-> sont validés. Préférez `subject` exact à `subject_pattern` : un motif correspond à plus
-> d'identités que celle que vous avez testée.
+> sont validés. `github.sources[]`/`github.target` lient la politique à des dépôts exacts et
+> immuables, afin qu'un renommage ou un transfert de propriété ne puisse pas autoriser un autre
+> dépôt à votre insu.
 
 ## Demander le jeton OIDC
 

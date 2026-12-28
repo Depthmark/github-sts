@@ -185,7 +185,15 @@ Example policy (`.github/sts/default/ci.sts.yaml`):
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject: repo:org/repo:ref:refs/heads/main
+subject: repo:myorg@123456/myrepo@456789:ref:refs/heads/main
+audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
   issues: write

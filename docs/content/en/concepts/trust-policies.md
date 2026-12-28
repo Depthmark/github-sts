@@ -42,20 +42,34 @@ Use `subject` for a literal, exact match. This is the most secure option.
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject: repo:org/repo:ref:refs/heads/main
+subject: repo:org@123456/repo@456789:ref:refs/heads/main
 audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
 ```
 
 ### Regex pattern
 
-Use `subject_pattern` when you need to match a range of subjects (e.g., all branches, multiple repos).
+Use `subject_pattern` when you need to match a range of subjects (e.g., all branches of a repository).
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject_pattern: "repo:org/repo:.*"
+subject_pattern: "repo:org@123456/repo@456789:.*"
 audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
 ```
@@ -68,16 +82,23 @@ permissions:
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject_pattern: "repo:org/repo:.*"
+subject_pattern: "repo:myorg@123456/myrepo@456789:.*"
 audience: https://sts.example.com
 claim_pattern:
-  job_workflow_ref: "org/repo/.github/workflows/deploy\\.yml@.*"
+  job_workflow_ref: "myorg/myrepo/.github/workflows/deploy\\.yml@.*"
   repository_owner: "^myorg$"
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   deployments: write
 ```
 
-This policy only matches workflows from `deploy.yml` in the `myorg` organization.
+This policy only matches the `deploy.yml` workflow of `myorg/myrepo`.
 
 ### Custom claims
 
@@ -85,11 +106,18 @@ GitHub Actions lets you attach custom claims to the OIDC token, including reposi
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject_pattern: "repo:myorg/.*"
+subject_pattern: "repo:myorg@123456/myrepo@456789:.*"
 audience: https://sts.example.com
 claim_pattern:
   repository_owner: "^myorg$"
   environment: "^production$"
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   deployments: write
 ```

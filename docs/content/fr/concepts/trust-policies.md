@@ -21,12 +21,15 @@ Pour `app=my-app` et `identity=ci`, le chemin se résout en `.github/sts/my-app/
 | `subject_pattern` | `regex` | Revendication OIDC `sub` (regex, utilisée lorsque `subject` est absent) |
 | `claim_pattern` | `map[string]regex` | Revendications JWT supplémentaires à faire correspondre |
 | `audience` | `string` | **Obligatoire.** Revendication OIDC `aud` attendue. Une politique sans elle accepterait des jetons émis pour toute autre relying party partageant l'émetteur (réutilisation de jeton inter-RP) et est rejetée à l'analyse. |
-| `repositories` | `list[string]` | Présent dans le schéma mais non appliqué dans le flux d'échange. La portée de dépôt fixe le jeton au dépôt demandé ; les politiques d'organisation centralisées le fixent au seul dépôt dérivé du sujet OIDC. |
+| `github.sources` | `list[{owner_id, repository_id}]` | **Obligatoire pour GitHub.com et pour un émetteur déclaré dans `oidc.github_issuers`.** Dépôts sources immuables exacts autorisés à utiliser la politique. |
+| `github.target` | `{owner_id, repository_id}` | **Obligatoire pour GitHub.com et pour un émetteur déclaré dans `oidc.github_issuers`.** Dépôt cible immuable exact du jeton émis. |
 | `permissions` | `map[string]string` | Autorisations de la GitHub App. Un **plafond**, pas une attribution figée : un appelant peut demander un sous-ensemble, ou un niveau inférieur, et recevoir un jeton limité à cela. Le niveau accepté dépend de la permission : la plupart acceptent `read` ou `write`, quatre acceptent aussi `admin`, et quelques-unes sont en lecture seule ou en écriture seule. |
 
 > **`permissions` est un plafond.** C'est le maximum qu'une charge de travail correspondante peut obtenir, pas ce que porte chaque jeton. Un appelant qui omet le champ reçoit exactement cet ensemble ; celui qui demande moins reçoit moins. Demander une permission que la politique ne nomme pas, ou un niveau supérieur à celui qu'elle nomme, est rejeté avant qu'aucun jeton ne soit émis. Rédigez les politiques pour l'usage légitime le plus large d'une identité et laissez chaque appelant restreindre à ce dont sa tâche a besoin -- voir [Demander moins de privilèges]({{< relref "/reference/api#requesting-less-privilege" >}}). Les permissions propres de la GitHub App plafonnent à leur tour la politique, et chaque jeton couvre un seul dépôt : voir [Comment un jeton est limité]({{< relref "/concepts/security-model#how-a-token-is-scoped" >}}).
 
 > **`audience` est obligatoire.** Chaque politique doit déclarer l'audience OIDC à laquelle elle fait confiance. La même valeur doit être transmise à `core.getIDToken(<audience>)` dans le workflow qui demande le jeton. Une `audience:` manquante est rejetée à l'analyse de la politique ; sinon, elle accepterait des jetons émis pour toute autre relying party partageant l'émetteur (réutilisation de jeton inter-RP).
+
+Chaque politique exige au moins un sélecteur de charge de travail : `subject`, `subject_pattern` ou un `claim_pattern` non vide. Réservez ces sélecteurs au contexte, comme `ref` ou le chemin du workflow ; l'identité immuable de la source et de la cible va dans `github`, afin qu'un dépôt renommé garde la même autorisation. Les entrées de `github.sources[]` et `github.target` sont recherchées par `owner_id` / `repository_id` numériques ; consultez [Obtenir les identifiants immuables du propriétaire et du dépôt]({{< relref "/oidc-issuers/github-actions#getting-the-immutable-owner-and-repository-ids" >}}) pour trouver ces valeurs avec l'API GitHub avant d'écrire une politique.
 
 La même liste de champs est publiée sous forme de schéma JSON. En configurant votre éditeur pour l'utiliser, un fichier de politique est validé pendant sa rédaction, avant même que le broker ne le voie : consultez [Schéma des politiques de confiance]({{< relref "/reference/policy-schema" >}}).
 
@@ -40,20 +43,34 @@ Utilisez `subject` pour une correspondance littérale et exacte. C'est l'option 
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject: repo:org/repo:ref:refs/heads/main
+subject: repo:org@123456/repo@456789:ref:refs/heads/main
 audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
 ```
 
 ### Expression régulière
 
-Utilisez `subject_pattern` lorsque vous devez faire correspondre une plage de sujets (par exemple, toutes les branches, plusieurs dépôts).
+Utilisez `subject_pattern` lorsque vous devez faire correspondre une plage de sujets (par exemple, toutes les branches d'un dépôt).
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject_pattern: "repo:org/repo:.*"
+subject_pattern: "repo:org@123456/repo@456789:.*"
 audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
 ```
@@ -66,16 +83,23 @@ permissions:
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject_pattern: "repo:org/repo:.*"
+subject_pattern: "repo:myorg@123456/myrepo@456789:.*"
 audience: https://sts.example.com
 claim_pattern:
-  job_workflow_ref: "org/repo/.github/workflows/deploy\\.yml@.*"
+  job_workflow_ref: "myorg/myrepo/.github/workflows/deploy\\.yml@.*"
   repository_owner: "^myorg$"
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   deployments: write
 ```
 
-Cette politique ne correspond qu'aux workflows provenant de `deploy.yml` dans l'organisation `myorg`.
+Cette politique ne correspond qu'au workflow `deploy.yml` de `myorg/myrepo`.
 
 ### Revendications personnalisées
 
@@ -83,11 +107,18 @@ GitHub Actions vous permet d'attacher des revendications personnalisées au jeto
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject_pattern: "repo:myorg/.*"
+subject_pattern: "repo:myorg@123456/myrepo@456789:.*"
 audience: https://sts.example.com
 claim_pattern:
   repository_owner: "^myorg$"
   environment: "^production$"
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   deployments: write
 ```

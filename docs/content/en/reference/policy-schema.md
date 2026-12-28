@@ -38,7 +38,7 @@ IntelliJ IDEA, Neovim with `yamlls`, and Zed.
 # yaml-language-server: $schema=https://depthmark.github.io/github-sts/schemas/sts/v1/trust-policy.json
 issuer: https://token.actions.githubusercontent.com
 audience: https://sts.example.com
-subject: "repo:myorg/myrepo:ref:refs/heads/main"
+subject: "repo:myorg@123456/myrepo@456789:ref:refs/heads/main"
 github:
   sources:
     - owner_id: "123456"
