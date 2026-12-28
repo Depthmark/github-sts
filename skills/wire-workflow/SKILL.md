@@ -43,7 +43,7 @@ sha=$(gh api "repos/Depthmark/github-sts-action/commits/$tag" --jq .sha)
 echo "Depthmark/github-sts-action@$sha # $tag"
 ```
 
-If that cannot run, use the pin shown below, which is release `v0.3.0`, and say so.
+If that cannot run, use the pin shown below, which is release `v0.4.1`, and say so.
 
 ## 4. Add the job
 
@@ -56,7 +56,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: Depthmark/github-sts-action@9014c80f47cad81e0a1295b112714d5c1b219d54 # v0.3.0
+      - uses: Depthmark/github-sts-action@8a97d6b3deafd4599c79b84f339dcd874e0c0548 # v0.4.1
         id: sts
         with:
           sts-url: https://sts.example.com
