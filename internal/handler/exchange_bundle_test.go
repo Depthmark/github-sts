@@ -210,12 +210,15 @@ func TestExchange_BundleRuleFault_FailsClosed(t *testing.T) {
 			wantReason: "time.parse_rfc3339_ns",
 		},
 		{
+			// The range is built once, before the loops: when the limit lands
+			// inside numbers.range, OPA words the error in another way.
 			name: "never ends",
 			expired: `{
 	input.claims.expires
-	some a in numbers.range(1, 100000)
-	some b in numbers.range(1, 100000)
-	some c in numbers.range(1, 100000)
+	span := numbers.range(1, 100000)
+	some a in span
+	some b in span
+	some c in span
 	a + b + c == 0
 }`,
 			wantReason: "context deadline exceeded",
