@@ -21,7 +21,7 @@ Every failure path writes `error-code`, `error-message`, and, when a response ar
 | `action_missing_oidc_env` | empty | `ACTIONS_ID_TOKEN_REQUEST_TOKEN` or `ACTIONS_ID_TOKEN_REQUEST_URL` is unset. | Add `permissions: id-token: write` to the job. |
 | `action_oidc_fetch_failed` | empty | GitHub Actions did not return an OIDC token, or returned a body with no `value` field. | Usually transient. Re-run the job, then check the GitHub Actions status page. |
 | `action_connection_failed` | status of the last attempt, when one was received | The server could not be reached after four attempts, and the last response body was not a github-sts error object. | Verify `sts-url` resolves and is reachable from the runner. |
-| `action_invalid_response` | `200` | The server returned success with no `token` field. | Check the server logs. A `200` without a token indicates a server-side defect. |
+| `action_invalid_response` | `200` | The server returned success with no `token` field, or with a malformed token. | Check the server logs. A `200` without a valid token indicates a server-side defect. |
 | `action_malformed_error_response` | the response status | The server returned an error whose body had no string `code` field. | Check the server version and logs. The error contract may have changed. |
 | `action_internal_error` | empty | An unexpected exception inside the action. | Read the full step log and open an issue against the action. |
 <!-- action-codes:end -->

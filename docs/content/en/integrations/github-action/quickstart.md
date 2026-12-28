@@ -92,7 +92,7 @@ Read the token from the step's `token` output, and pass it only to the steps tha
 The exchange step succeeds and logs three things:
 
 ```text
-Token SHA-256: 9f2c...
+Fingerprint (SHA-256): 9f2c...
 Token issued for scope=my-org/my-target-repo identity=ci app=default
 ```
 
@@ -109,7 +109,7 @@ A post-job step runs after every job outcome and logs `Token revoked successfull
 
 ## Verification
 
-- The token never appears in the log. The action calls `::add-mask::` on it before writing any output. The `Token SHA-256` line lets you correlate a token across logs without exposing it.
+- The token never appears in the log. The action calls `::add-mask::` on it before writing any output. The `Fingerprint (SHA-256)` line lets you correlate a token across logs without exposing it.
 - Expand the collapsed `OIDC Token Claims` group in the log to see the claims the server evaluated. Compare `sub`, `iss`, and `aud` against the trust policy when the exchange is denied.
 - Confirm revocation in the post-job step. `Token revoked successfully.` means GitHub returned HTTP 204 for `DELETE /installation/token`.
 
