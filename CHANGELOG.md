@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.4](https://github.com/Depthmark/github-sts/compare/v0.2.3...v0.2.4) (2026-12-28)
+
+
+### 🐛 Bug Fixes
+
+* keep unverified issuers, scopes and identities out of metric labels ([#177](https://github.com/Depthmark/github-sts/issues/177)) ([ed599c5](https://github.com/Depthmark/github-sts/commit/ed599c526ee727cbf3f5242f2435d657c01cb342))
+* refuse an oversized trust policy before decoding it ([#180](https://github.com/Depthmark/github-sts/issues/180)) ([49cca81](https://github.com/Depthmark/github-sts/commit/49cca81d2e445c8d71e8f37638ce3be5a5b72d56))
+
 ## [0.2.3](https://github.com/Depthmark/github-sts/compare/v0.2.2...v0.2.3) (2026-12-25)
 
 
