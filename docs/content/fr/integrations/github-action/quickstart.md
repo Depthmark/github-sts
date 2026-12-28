@@ -93,7 +93,7 @@ Lisez le jeton depuis la sortie `token` de l'étape et transmettez-le uniquement
 L'étape d'échange réussit et journalise trois éléments :
 
 ```text
-Token SHA-256: 9f2c...
+Fingerprint (SHA-256): 9f2c...
 Token issued for scope=my-org/my-target-repo identity=ci app=default
 ```
 
@@ -110,7 +110,7 @@ Une étape post-job s'exécute quel que soit le résultat du job et journalise `
 
 ## Vérification
 
-- Le jeton n'apparaît jamais dans le journal. L'action lui applique `::add-mask::` avant d'écrire la moindre sortie. La ligne `Token SHA-256` permet de corréler un jeton entre plusieurs journaux sans l'exposer.
+- Le jeton n'apparaît jamais dans le journal. L'action lui applique `::add-mask::` avant d'écrire la moindre sortie. La ligne `Fingerprint (SHA-256)` permet de corréler un jeton entre plusieurs journaux sans l'exposer.
 - Dépliez le groupe replié `OIDC Token Claims` dans le journal pour voir les claims évaluées par le serveur. Comparez `sub`, `iss` et `aud` à la politique de confiance lorsque l'échange est refusé.
 - Confirmez la révocation dans l'étape post-job. `Token revoked successfully.` signifie que GitHub a répondu HTTP 204 à `DELETE /installation/token`.
 

@@ -20,7 +20,7 @@ jobs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: Depthmark/github-sts-action@9014c80f47cad81e0a1295b112714d5c1b219d54 # v0.3.0
+      - uses: Depthmark/github-sts-action@8a97d6b3deafd4599c79b84f339dcd874e0c0548 # v0.4.1
         id: sts
         with:
           sts-url: https://github-sts.adelisle.com

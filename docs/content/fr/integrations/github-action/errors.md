@@ -22,7 +22,7 @@ Chaque chemin d'échec écrit `error-code`, `error-message` et, lorsqu'une répo
 | `action_missing_oidc_env` | vide | `ACTIONS_ID_TOKEN_REQUEST_TOKEN` ou `ACTIONS_ID_TOKEN_REQUEST_URL` n'est pas définie. | Ajoutez `permissions: id-token: write` au job. |
 | `action_oidc_fetch_failed` | vide | GitHub Actions n'a pas retourné de jeton OIDC, ou a retourné un corps sans champ `value`. | Généralement transitoire. Relancez le job, puis consultez la page de statut de GitHub Actions. |
 | `action_connection_failed` | statut de la dernière tentative, si une réponse a été reçue | Le serveur est resté injoignable après quatre tentatives, et le dernier corps de réponse n'était pas un objet d'erreur github-sts. | Vérifiez que `sts-url` se résout et reste joignable depuis le runner. |
-| `action_invalid_response` | `200` | Le serveur a retourné un succès sans champ `token`. | Consultez les journaux du serveur. Un `200` sans jeton indique un défaut côté serveur. |
+| `action_invalid_response` | `200` | Le serveur a retourné un succès sans champ `token`, ou avec un jeton mal formé. | Consultez les journaux du serveur. Un `200` sans jeton valide indique un défaut côté serveur. |
 | `action_malformed_error_response` | statut de la réponse | Le serveur a retourné une erreur dont le corps ne contenait pas de champ `code` de type chaîne. | Vérifiez la version et les journaux du serveur. Le contrat d'erreur a peut-être changé. |
 | `action_internal_error` | vide | Une exception inattendue dans l'action elle-même. | Lisez le journal complet de l'étape et ouvrez une issue sur l'action. |
 <!-- action-codes:end -->
