@@ -220,11 +220,19 @@ for (const file of en.filter((f) => fr.includes(f))) {
 const PIN_FILE = '.github/workflows/release-please.yml';
 const actionPages = (lang) => `docs/content/${lang}/integrations/github-action`;
 
+// shortcut: three attempts with a fixed pause, only for 5xx and network errors, to ride out raw.githubusercontent.com blips; upgrade to a proper backoff if this keeps flaking.
 async function actionFile(commit, name) {
   const url = `https://raw.githubusercontent.com/Depthmark/github-sts-action/${commit}/${name}`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  return response.text();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return response.text();
+      if (response.status < 500 || attempt === 3) throw new Error(`${url}: HTTP ${response.status}`);
+    } catch (error) {
+      if (attempt === 3 || error.message.startsWith(`${url}: HTTP`)) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+  }
 }
 
 /**
