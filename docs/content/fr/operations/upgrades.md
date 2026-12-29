@@ -48,11 +48,20 @@ permissions:
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject: repo:org/repo:ref:refs/heads/main
+subject: repo:org@123456/repo@456789:ref:refs/heads/main
 audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
 ```
+
+Le bloc `github` et les identifiants dans `subject` sont obligatoires eux aussi. Pour trouver les vôtres, consultez [Obtenir les identifiants immuables du propriétaire et du dépôt]({{< relref "/oidc-issuers/github-actions#getting-the-immutable-owner-and-repository-ids" >}}).
 
 **Migration étape par étape :**
 
@@ -65,7 +74,7 @@ permissions:
 
 ## `immutable_subject` n'est pas un champ pris en charge
 
-Le champ `immutable_subject` ne fait pas partie du schéma de politique actuel. Les clés inconnues sont ignorées par l'analyseur YAML, donc une politique contenant `immutable_subject` est acceptée mais le champ n'a aucun effet. Utilisez `subject` pour une correspondance exacte ou `subject_pattern` pour une regex.
+Le champ `immutable_subject` ne fait pas partie du schéma de politique : github-sts refuse une politique qui le contient, comme tout autre champ inconnu. Utilisez `subject` pour une correspondance exacte ou `subject_pattern` pour une regex.
 
 **Avant :**
 
@@ -80,8 +89,15 @@ permissions:
 
 ```yaml
 issuer: https://token.actions.githubusercontent.com
-subject: repo:myorg/myrepo:ref:refs/heads/main
+subject: repo:myorg@123456/myrepo@456789:ref:refs/heads/main
 audience: https://sts.example.com
+github:
+  sources:
+    - owner_id: "123456"
+      repository_id: "456789"
+  target:
+    owner_id: "123456"
+    repository_id: "456789"
 permissions:
   contents: read
 ```
