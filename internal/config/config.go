@@ -694,6 +694,11 @@ func (s *Settings) Validate() error {
 	if len(s.OIDC.AllowedIssuers) == 0 {
 		return fmt.Errorf("oidc.allowed_issuers must contain at least one issuer")
 	}
+	for i, issuer := range s.OIDC.AllowedIssuers {
+		if err := validateIssuerURL(issuer); err != nil {
+			return fmt.Errorf("oidc.allowed_issuers[%d]: %w", i, err)
+		}
+	}
 	if err := s.validateGitHubIssuers(); err != nil {
 		return err
 	}
@@ -881,6 +886,36 @@ func validateVaultIdentity(path string, v *VaultIdentityConfig) error {
 		return fmt.Errorf("%s.address %q must be an https URL: over plain http, the service account token and the Vault token would cross the network in clear", path, v.Address)
 	}
 	return nil
+}
+
+// validateIssuerURL refuses an OIDC issuer whose URL is not https. Over plain
+// http, a party on the network path between the broker and the issuer can serve
+// forged discovery and JWKS documents and then sign tokens for any subject. A
+// loopback http issuer is still accepted, so a local broker can point at a test
+// server, but never a production issuer.
+func validateIssuerURL(issuer string) error {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("must be an absolute URL (got %q)", issuer)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("must be an https URL: over plain http, discovery and JWKS can be forged on the network path (got %q)", issuer)
+}
+
+// isLoopbackHost reports whether host is the loopback address of this machine.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
 }
 
 // validateCloudIdentities checks that every cloud identity has a valid name

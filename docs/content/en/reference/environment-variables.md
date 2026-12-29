@@ -61,7 +61,7 @@ With a key in Vault Transit, github-sts reads everything from the `vault` block 
 |---|---|---|
 | `GITHUBSTS_POLICY_BASE_PATH` | `.github/sts` | Base path in repos for trust policies |
 | `GITHUBSTS_POLICY_CACHE_TTL` | `60s` | Policy cache TTL (`0` to disable) |
-| `GITHUBSTS_OIDC_ALLOWED_ISSUERS` | n/a | Comma-separated issuer allowlist. Required; an empty list is a validation error. |
+| `GITHUBSTS_OIDC_ALLOWED_ISSUERS` | n/a | Comma-separated issuer allowlist. Required; each entry must be an `https` URL (loopback `http` is accepted for local tests). |
 | `GITHUBSTS_OIDC_REQUIRED_AUDIENCE` | n/a | Server-wide required `aud` claim. When set, every token must carry this value (defense-in-depth on top of the per-policy `audience:` field). |
 | `GITHUBSTS_OIDC_REQUIRE_IMMUTABLE_SUBJECT_CLAIMS` | `true` | Require immutable IDs in GitHub.com `sub`. Exact `false` permits legacy formatting while separate immutable ID claims remain mandatory and emits degraded-posture signals. |
 | `GITHUBSTS_BUNDLE_ENFORCEMENT` | *required* | Overrides top-level `bundle_enforcement`. Exact values are `required` or `optional`; omission from both sources fails startup. |

@@ -281,6 +281,16 @@ The example baseline needs no change. If you run your own bundles, try each one 
 3. Do the same for the `metadata` and `inventory` documents. A function that fails there, or in an admission probe of the mandatory baseline, prevents the initial installation of the bundle. A failed reload leaves the previous bundle in place.
 4. Deploy, then look for `bundle_evaluation_failed` in the audit log: `error_reason` names the function that failed, or says `context deadline exceeded` when the bundle ran past the limit.
 
+## Migration: an `http` issuer is refused
+
+**An `oidc.allowed_issuers` entry that is not an `https` URL now stops the broker at startup.** Before, the broker accepted an `http://` issuer and fetched its discovery and signing keys over plain HTTP, so a party on the network path could serve forged keys and sign tokens for any subject. A loopback issuer (`http://localhost`, `http://127.0.0.1`, `http://[::1]`) is still accepted, for a local broker pointed at a test server.
+
+**Step-by-step migration:**
+
+1. Check `oidc.allowed_issuers` (or `GITHUBSTS_OIDC_ALLOWED_ISSUERS`) for an `http://` entry.
+2. Move that issuer to `https`, or, if it is only a local test, keep it on loopback.
+3. Deploy, and look for `must be an https URL` in the startup log if the broker still refuses.
+
 ## Pre-upgrade checklist
 
 1. Read the release notes for breaking changes.

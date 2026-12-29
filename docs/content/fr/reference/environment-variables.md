@@ -62,7 +62,7 @@ Avec une clé dans Vault Transit, github-sts lit tout dans le bloc `vault` de l'
 |---|---|---|
 | `GITHUBSTS_POLICY_BASE_PATH` | `.github/sts` | Chemin de base dans les dépôts pour les politiques de confiance |
 | `GITHUBSTS_POLICY_CACHE_TTL` | `60s` | TTL du cache de politique (`0` pour désactiver) |
-| `GITHUBSTS_OIDC_ALLOWED_ISSUERS` | — | Liste d'autorisation d'émetteurs séparée par des virgules. Obligatoire ; une liste vide est une erreur de validation. |
+| `GITHUBSTS_OIDC_ALLOWED_ISSUERS` | — | Liste d'autorisation d'émetteurs séparée par des virgules. Obligatoire ; chaque entrée doit être une URL `https` (un `http` de bouclage est accepté pour les tests locaux). |
 | `GITHUBSTS_OIDC_REQUIRED_AUDIENCE` | — | Revendication `aud` obligatoire au niveau du serveur. Lorsqu'elle est définie, chaque jeton doit porter cette valeur (défense en profondeur en plus du champ `audience:` par politique). |
 | `GITHUBSTS_JTI_BACKEND` | `memory` | `memory` ou `redis` |
 | `GITHUBSTS_JTI_REDIS_URL` | — | URL de connexion Redis (lorsque backend=`redis`) |

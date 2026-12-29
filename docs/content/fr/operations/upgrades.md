@@ -268,6 +268,16 @@ La base de référence d'exemple ne demande aucun changement. Si vous exécutez 
 3. Faites de même pour les documents `metadata` et `inventory`. Une fonction qui échoue là, ou dans une sonde d'admission de la base de référence obligatoire, empêche l'installation initiale du bundle. Un rechargement en échec laisse le bundle précédent en place.
 4. Déployez, puis recherchez `bundle_evaluation_failed` dans le journal d'audit : `error_reason` nomme la fonction en échec, ou indique `context deadline exceeded` quand le bundle a dépassé la limite.
 
+## Migration : un émetteur `http` est refusé
+
+**Une entrée de `oidc.allowed_issuers` qui n'est pas une URL `https` arrête désormais le broker au démarrage.** Avant, le broker acceptait un émetteur `http://` et récupérait sa découverte et ses clés de signature en HTTP clair, de sorte qu'un tiers sur le chemin réseau pouvait servir de fausses clés et signer des jetons pour n'importe quel subject. Un émetteur de bouclage (`http://localhost`, `http://127.0.0.1`, `http://[::1]`) reste accepté, pour un broker local pointé vers un serveur de test.
+
+**Migration pas à pas :**
+
+1. Vérifiez `oidc.allowed_issuers` (ou `GITHUBSTS_OIDC_ALLOWED_ISSUERS`) pour une entrée `http://`.
+2. Passez cet émetteur en `https`, ou, s'il ne s'agit que d'un test local, gardez-le en bouclage.
+3. Déployez, puis cherchez `must be an https URL` dans le journal de démarrage si le broker refuse encore.
+
 ## Liste de contrôle avant mise à niveau
 
 1. Lisez les notes de version pour les changements cassants.
