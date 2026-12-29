@@ -233,7 +233,7 @@ Le pod peut signer sous toute identité qui fait confiance à son ServiceAccount
 
 | Valeur | Défaut | Effet |
 |---|---|---|
-| `replicaCount` | `2` | Nombre de réplicas, lorsque `autoscaling.enabled` est faux. La valeur 2 maintient le service pendant le drain d'un nœud. N'utilisez 1 qu'en développement. |
+| `replicaCount` | `1` | Nombre de réplicas, lorsque `autoscaling.enabled` est faux. La valeur 1 préserve la protection anti-rejeu du `jti.backend` en mémoire : avec plusieurs pods, un jeton déjà utilisé fonctionne à nouveau sur les autres. Passez à l'échelle avec `jti.backend: redis`. |
 | `revisionHistoryLimit` | `5` | Anciens ReplicaSets conservés pour `kubectl rollout undo`. Chaque changement de configuration fait rouler les pods, puisque le template de pod porte une somme de contrôle du ConfigMap : l'historique s'accumule donc plus vite que dans un chart classique. `0` désactive le retour arrière. |
 | `terminationGracePeriodSeconds` | `30` | Secondes entre SIGTERM et SIGKILL. Doit dépasser `server.shutdownTimeout` plus le temps de drain des sondes, sinon les échanges en cours sont coupés pendant une mise à jour progressive. |
 | `resources` | `{}` | Demandes et limites du conteneur. Vide signifie sans borne, ce qui place le pod dans la classe de QoS `BestEffort`, première évincée. Renseignez les deux en production. |
@@ -450,7 +450,7 @@ Modifier `bundles` modifie le ConfigMap, et le template de pod en porte la somme
 
 | Valeur | Défaut | Effet |
 |---|---|---|
-| `jti.backend` | `"memory"` | Où sont consignés les identifiants de jetons consommés : `memory` ou `redis`. `memory` est propre à chaque pod : avec plusieurs réplicas, un jeton rejoué contre un autre pod n'est pas détecté. Utilisez `redis` dès que `replicaCount` dépasse 1 ou que l'autoscaling est actif. |
+| `jti.backend` | `"memory"` | Où sont consignés les identifiants de jetons consommés : `memory` ou `redis`. `memory` est propre à chaque pod, aussi le chart refuse de se rendre avec plus d'un pod (`replicaCount` ou `autoscaling.maxReplicas` supérieur à 1) tant que ce n'est pas `redis`. |
 | `jti.redisUrl` | `""` | URL de connexion Redis, écrite telle quelle dans le ConfigMap. Ne l'utilisez que pour une URL sans mot de passe. [Garder le mot de passe Redis dans un Secret](#redis-password) traite les autres. Lorsque `backend` vaut `redis`, le serveur ne démarre pas sans l'une des deux. |
 | `jti.ttl` | `"1h"` | Durée de mémorisation d'un identifiant de jeton consommé. Gardez-la au moins égale à la durée de vie maximale acceptée, sinon un jeton redevient rejouable avant d'expirer. |
 

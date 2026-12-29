@@ -6,6 +6,7 @@
 {{- include "github-sts.validateGitHubIssuersImage" . -}}
 {{- include "github-sts.validateTracing" . -}}
 {{- include "github-sts.validateMetrics" . -}}
+{{- include "github-sts.validateJti" . -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:

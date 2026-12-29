@@ -64,7 +64,8 @@ oidc:
   requireImmutableSubjectClaims: true
 
 jti:
-  backend: "memory"
+  backend: "redis"
+  redisUrl: "redis://redis:6379/0"
   ttl: "1h"
 
 audit:

@@ -232,7 +232,7 @@ The pod can sign as every identity that trusts its ServiceAccount. Separate iden
 
 | Value | Default | Effect |
 |---|---|---|
-| `replicaCount` | `2` | Replicas, when `autoscaling.enabled` is false. The default of 2 keeps the service up through a single node drain. Use 1 only in development. |
+| `replicaCount` | `1` | Replicas, when `autoscaling.enabled` is false. The default of 1 keeps the in-memory `jti.backend` replay protection whole: with more than one pod, a used token works again on the others. Scale out with `jti.backend: redis`. |
 | `revisionHistoryLimit` | `5` | Old ReplicaSets kept for `kubectl rollout undo`. Every config change rolls the pods, because the pod template carries a checksum of the ConfigMap, so history accumulates faster here than in a typical chart. `0` disables rollback. |
 | `terminationGracePeriodSeconds` | `30` | Seconds between SIGTERM and SIGKILL. Must exceed `server.shutdownTimeout` plus probe drain time, or in-flight exchanges are cut off during a rolling update. |
 | `resources` | `{}` | Container requests and limits. Empty means unbounded, which leaves the pod in the `BestEffort` QoS class and first in line for eviction. Set both in production. |
@@ -449,7 +449,7 @@ Changing `bundles` changes the ConfigMap, and the pod template carries a checksu
 
 | Value | Default | Effect |
 |---|---|---|
-| `jti.backend` | `"memory"` | Where consumed token IDs are recorded: `memory` or `redis`. `memory` is per-pod, so with more than one replica a token replayed against a different pod is not detected. Use `redis` whenever `replicaCount` is above 1 or autoscaling is on. |
+| `jti.backend` | `"memory"` | Where consumed token IDs are recorded: `memory` or `redis`. `memory` is per-pod, so the chart refuses to render with more than one pod (`replicaCount` or `autoscaling.maxReplicas` above 1) unless this is `redis`. |
 | `jti.redisUrl` | `""` | Redis connection URL, written to the ConfigMap as is. Use it only for a URL with no password. [Keep the Redis password in a Secret](#redis-password) covers the others. When `backend` is `redis`, the server does not start without one of the two. |
 | `jti.ttl` | `"1h"` | How long a consumed token ID is remembered. Keep it at or above the longest accepted token lifetime, or a token becomes replayable before it expires. |
 
