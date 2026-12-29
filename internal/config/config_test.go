@@ -470,6 +470,39 @@ func TestValidate_BundleEnforcementOptionalAllowsNoBundles(t *testing.T) {
 	}
 }
 
+func TestValidate_IssuerScheme(t *testing.T) {
+	tests := []struct {
+		name    string
+		issuer  string
+		wantErr string
+	}{
+		{name: "https accepted", issuer: "https://token.actions.githubusercontent.com"},
+		{name: "https with path accepted", issuer: "https://issuer.example.com/tenant"},
+		{name: "http loopback localhost", issuer: "http://localhost:8080"},
+		{name: "http loopback ipv4", issuer: "http://127.0.0.1:8080"},
+		{name: "http loopback ipv6", issuer: "http://[::1]:8080"},
+		{name: "http refused", issuer: "http://issuer.example.com", wantErr: "must be an https URL"},
+		{name: "http with path refused", issuer: "http://issuer.example.com/tenant", wantErr: "must be an https URL"},
+		{name: "scheme-less host refused", issuer: "issuer.example.com", wantErr: "must be an absolute URL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validDefaults()
+			cfg.OIDC.AllowedIssuers = []string{tt.issuer}
+			err := cfg.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !contains(err.Error(), tt.wantErr) {
+				t.Fatalf("expected error containing %q, got: %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
 func TestValidate_BundleEnforcementRequiredRejectsNoBundles(t *testing.T) {
 	cfg := validDefaults()
 	cfg.BundleEnforcement = BundleEnforcementRequired
