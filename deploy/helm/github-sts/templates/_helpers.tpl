@@ -279,6 +279,18 @@ running release is worse than failing the upgrade.
 {{- end }}
 
 {{/*
+Fail fast when replay protection is per pod and more than one pod can run: with
+jti.backend memory each pod remembers only the tokens it saw, so a captured OIDC
+token is replayed once per pod. Require redis or a single pod (ADR 0006).
+*/}}
+{{- define "github-sts.validateJti" -}}
+{{- $maxPods := ternary .Values.autoscaling.maxReplicas .Values.replicaCount .Values.autoscaling.enabled | int -}}
+{{- if and (eq .Values.jti.backend "memory") (gt $maxPods 1) -}}
+{{- fail (printf "jti.backend \"memory\" keeps replay protection per pod, but this release can run %d pods — set jti.backend: redis, or set replicaCount: 1 with autoscaling.enabled: false" $maxPods) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Whether to render the `helm test` hook pods. mTLS turns them off: the hook pods
 carry no client certificate, so every request would be rejected during the
 handshake and `helm test` would always fail.

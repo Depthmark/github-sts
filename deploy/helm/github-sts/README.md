@@ -306,7 +306,7 @@ jobs:
 | ingress.enabled | bool | `false` | Enable Ingress |
 | ingress.hosts | list | `[{"host":"github-sts.example.com","paths":[{"path":"/sts/","pathType":"Prefix"}]}]` | Ingress host rules. The default publishes the exchange endpoint and nothing else: `/sts/` with `pathType: Prefix` matches `/sts/exchange` and leaves `/health`, `/ready` and `/metrics` reachable only from inside the cluster. Widening a path to `/` puts all three on the public hostname — `/metrics` is unauthenticated unless `endpointAuth.metricsToken` is set, and it carries per-app exchange counts and GitHub API rate limit state. |
 | ingress.tls | list | `[]` | TLS configuration |
-| jti.backend | string | `"memory"` | Backend: "memory" or "redis" |
+| jti.backend | string | `"memory"` | Backend: "memory" or "redis". `memory` keeps replay protection per pod, so the chart refuses to render with more than one pod (replicaCount or autoscaling.maxReplicas above 1) unless this is `redis`. |
 | jti.redisUrl | string | `""` | Redis connection URL, written to the ConfigMap as is. For a URL with a password, leave this empty and set GITHUBSTS_JTI_REDIS_URL from a Secret in `extraEnv`. One of the two is required if backend=redis |
 | jti.ttl | string | `"1h"` | How long to remember consumed JTIs (Go duration string) |
 | logging.level | string | `"info"` | Application log level (debug | info | warn | error) |
@@ -383,7 +383,7 @@ jobs:
 | rateLimit.enabled | bool | `false` | Enable per-IP rate limiting |
 | rateLimit.exemptCidrs | list | `[]` | CIDR ranges exempt from rate limiting |
 | rateLimit.rate | int | `10` | Requests per second per IP |
-| replicaCount | int | `2` | Number of replicas. Defaulted to 2 so a node drain or single-pod OOM does not drop the webhook receiver entirely. Override to 1 only for dev. |
+| replicaCount | int | `1` | Number of replicas. Defaulted to 1 because the default `jti.backend` (memory) keeps replay protection per pod: with more than one pod, a used OIDC token works again on the others. Scale out with `jti.backend: redis`. |
 | resources | object | `{}` | Resource requests and limits |
 | revisionHistoryLimit | int | `5` | Maximum number of old ReplicaSets retained for `kubectl rollout undo`. Each pod-template change (image bump, ConfigMap checksum change, values tweak) produces a new ReplicaSet; the old ones stay scaled to 0 as history. Higher = deeper rollback window but more etcd objects and `kubectl get rs` noise; lower = leaner cluster state but fewer rollback targets. Set to 0 to disable rollback entirely. The Kubernetes default is 10; 5 is a balance for this chart since `checksum/config` causes a roll on every config change. |
 | securityContext.allowPrivilegeEscalation | bool | `false` | Disallow privilege escalation |

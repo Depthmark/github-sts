@@ -618,7 +618,7 @@
       "properties": {
         "backend": {
           "default": "memory",
-          "description": "Backend: \"memory\" or \"redis\"",
+          "description": "Backend: \"memory\" or \"redis\". `memory` keeps replay protection per pod,\nso the chart refuses to render with more than one pod (replicaCount or\nautoscaling.maxReplicas above 1) unless this is `redis`.",
           "enum": [
             "memory",
             "redis"
@@ -1319,8 +1319,8 @@
       "type": "object"
     },
     "replicaCount": {
-      "default": 2,
-      "description": "Number of replicas. Defaulted to 2 so a node drain or single-pod OOM does\nnot drop the webhook receiver entirely. Override to 1 only for dev.",
+      "default": 1,
+      "description": "Number of replicas. Defaulted to 1 because the default `jti.backend`\n(memory) keeps replay protection per pod: with more than one pod, a used\nOIDC token works again on the others. Scale out with `jti.backend: redis`.",
       "title": "replicaCount",
       "type": "integer"
     },

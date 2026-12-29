@@ -11,7 +11,7 @@ Each pattern below assumes the prerequisites from the [Quickstart]({{< relref "q
 
 The chart is published as an OCI artifact. There is no chart repository to add, and no `helm repo update` step.
 
-Choose how used tokens are remembered before you install. By default the chart runs two pods (`replicaCount: 2`) and each pod remembers only the tokens it saw (`jti.backend: memory`), so a stolen OIDC token can be used once per pod. Set `jti.backend: redis` to share one record between pods; the server then refuses every exchange while Redis is unreachable. Give it the Redis URL in `GITHUBSTS_JTI_REDIS_URL` [from a Secret]({{< relref "values#redis-password" >}}), or in `jti.redisUrl` only if the URL has no password, because that value is written to a ConfigMap. Or run a single pod with `replicaCount: 1` and autoscaling off. [Values Reference]({{< relref "values#replay-prevention" >}}) lists the settings.
+Choose how used tokens are remembered before you install. By default the chart runs one pod (`replicaCount: 1`) and keeps its replay record in memory (`jti.backend: memory`); the chart refuses to render with more than one pod while `jti.backend` is `memory`. Set `jti.backend: redis` to share one record between pods; the server then refuses every exchange while Redis is unreachable. Give it the Redis URL in `GITHUBSTS_JTI_REDIS_URL` [from a Secret]({{< relref "values#redis-password" >}}), or in `jti.redisUrl` only if the URL has no password, because that value is written to a ConfigMap. [Values Reference]({{< relref "values#replay-prevention" >}}) lists the settings.
 
 ```bash
 helm install github-sts oci://ghcr.io/depthmark/charts/github-sts \

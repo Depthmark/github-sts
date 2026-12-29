@@ -48,9 +48,10 @@ fullnameOverride: ""
 # -- Labels to add to all deployed objects
 commonLabels: {}
 
-# -- Number of replicas. Defaulted to 2 so a node drain or single-pod OOM does
-# not drop the webhook receiver entirely. Override to 1 only for dev.
-replicaCount: 2
+# -- Number of replicas. Defaulted to 1 because the default `jti.backend`
+# (memory) keeps replay protection per pod: with more than one pod, a used
+# OIDC token works again on the others. Scale out with `jti.backend: redis`.
+replicaCount: 1
 
 # -- Maximum number of old ReplicaSets retained for `kubectl rollout undo`.
 # Each pod-template change (image bump, ConfigMap checksum change, values
@@ -685,7 +686,9 @@ jti:
   # @schema
   # enum: [memory, redis]
   # @schema
-  # -- Backend: "memory" or "redis"
+  # -- Backend: "memory" or "redis". `memory` keeps replay protection per pod,
+  # so the chart refuses to render with more than one pod (replicaCount or
+  # autoscaling.maxReplicas above 1) unless this is `redis`.
   backend: "memory"
   # -- Redis connection URL, written to the ConfigMap as is. For a URL with a
   # password, leave this empty and set GITHUBSTS_JTI_REDIS_URL from a Secret in

@@ -1,0 +1,42 @@
+suite: JTI replay protection guard
+templates:
+  - configmap.yaml
+release:
+  name: test
+  namespace: github-sts
+tests:
+  - it: renders a single pod with the memory backend by default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'backend: "memory"'
+
+  - it: renders two pods when jti.backend is redis
+    set:
+      replicaCount: 2
+      jti.backend: redis
+      jti.redisUrl: "redis://redis:6379/0"
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'backend: "redis"'
+
+  - it: refuses two pods with the memory backend
+    set:
+      replicaCount: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: 'jti.backend "memory" keeps replay protection per pod, but this release can run 2 pods'
+
+  - it: refuses the memory backend when the autoscaler can add pods
+    set:
+      replicaCount: 1
+      autoscaling.enabled: true
+      autoscaling.maxReplicas: 3
+    asserts:
+      - failedTemplate:
+          errorPattern: 'jti.backend "memory" keeps replay protection per pod, but this release can run 3 pods'

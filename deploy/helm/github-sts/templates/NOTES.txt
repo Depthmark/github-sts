@@ -53,19 +53,6 @@ WARNING: No GitHub Apps configured!
           existingSecret: "my-github-app-credentials"
 {{- end }}
 
-{{- $maxPods := ternary .Values.autoscaling.maxReplicas .Values.replicaCount .Values.autoscaling.enabled | int }}
-{{- if and (eq .Values.jti.backend "memory") (gt $maxPods 1) }}
-
-WARNING: replay protection is per pod!
-  This release can run {{ $maxPods }} pods, and with jti.backend: memory each pod remembers
-  only the tokens it saw, so a stolen OIDC token can be used once per pod.
-  Choose one:
-    - jti.backend: redis, to share one record between pods, with the Redis URL in
-      GITHUBSTS_JTI_REDIS_URL from a Secret (extraEnv), or in jti.redisUrl only
-      if it has no password: that value is written to a ConfigMap
-    - replicaCount: 1 with autoscaling.enabled: false, to run a single pod
-{{- end }}
-
 {{- if include "github-sts.hasPooledApp" . }}
 
 App pools are configured:

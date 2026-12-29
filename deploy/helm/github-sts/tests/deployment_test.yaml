@@ -45,6 +45,8 @@ tests:
     template: deployment.yaml
     set:
       autoscaling.enabled: true
+      jti.backend: redis
+      jti.redisUrl: "redis://redis:6379/0"
     asserts:
       - isNull:
           path: spec.replicas
@@ -54,17 +56,19 @@ tests:
     set:
       autoscaling.enabled: false
       replicaCount: 3
+      jti.backend: redis
+      jti.redisUrl: "redis://redis:6379/0"
     asserts:
       - equal:
           path: spec.replicas
           value: 3
 
-  - it: should default to 2 replicas
+  - it: should default to 1 replica
     template: deployment.yaml
     asserts:
       - equal:
           path: spec.replicas
-          value: 2
+          value: 1
 
   # -------------------------------------------------------------------------
   # Container image
