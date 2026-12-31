@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.0](https://github.com/Depthmark/github-sts/compare/v0.2.4...v0.3.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* refuse a non-https OIDC issuer ([#187](https://github.com/Depthmark/github-sts/issues/187))
+* refuse a second pod with the in-memory replay store ([#185](https://github.com/Depthmark/github-sts/issues/185))
+
+### 🐛 Bug Fixes
+
+* accept only plain YAML in a trust policy ([#189](https://github.com/Depthmark/github-sts/issues/189)) ([772481b](https://github.com/Depthmark/github-sts/commit/772481bd4833c964bc81d3120424395cc81bfb22))
+* refuse a non-https OIDC issuer ([#187](https://github.com/Depthmark/github-sts/issues/187)) ([4c0afc7](https://github.com/Depthmark/github-sts/commit/4c0afc728ea4b3fb70c31ac2f892af3bcdc59706))
+* refuse a second pod with the in-memory replay store ([#185](https://github.com/Depthmark/github-sts/issues/185)) ([7f1d02a](https://github.com/Depthmark/github-sts/commit/7f1d02a787158571a9fc4e9ceec52093ae46f8b1))
+
+
+### 📦 Dependencies
+
+* **deps:** bump github.com/depthmark/go-ghkit from 0.2.2 to 0.3.1 in the golang-dependencies group ([#188](https://github.com/Depthmark/github-sts/issues/188)) ([143192b](https://github.com/Depthmark/github-sts/commit/143192bd28ec3718fb111042b08bb275f7ef6471))
+
 ## [0.2.4](https://github.com/Depthmark/github-sts/compare/v0.2.3...v0.2.4) (2026-12-28)
 
 
