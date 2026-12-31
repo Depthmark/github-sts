@@ -166,8 +166,8 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 h1:5RVFMOWjMyRy8cARdy79nAmgYw3hK/4HUq48LQ6Wwqo=
 github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1/go.mod h1:ZXNYxsqcloTdSy/rNShjYzMhyjf0LaoftYK0p+A3h40=
-github.com/depthmark/go-ghkit v0.2.2 h1:gDeuWwa995wbqcJyWq76UTeigkANFPNCTrCv9IzZZ/c=
-github.com/depthmark/go-ghkit v0.2.2/go.mod h1:orLeRKhmBPlkAwBTK9F3ihrbWX5YkGy2/XhxFxhMqz8=
+github.com/depthmark/go-ghkit v0.3.1 h1:BUqI7LQD0J/WuxkAKAeh6M78Tj5oQRuRbU62avQg9ks=
+github.com/depthmark/go-ghkit v0.3.1/go.mod h1:orLeRKhmBPlkAwBTK9F3ihrbWX5YkGy2/XhxFxhMqz8=
 github.com/depthmark/go-ghkit/azure v0.2.2 h1:mIbep73OOjmUhflG3mNNwreCJmZ08yoAzU1dwlfu4Co=
 github.com/depthmark/go-ghkit/azure v0.2.2/go.mod h1:VDNpBaY7TRFu2LLfwjesF8YTu2dugihtFr6t3XJ0N4o=
 github.com/depthmark/go-ghkit/vault v0.1.0 h1:SwAAe7MQYvXBtAeuU4dz9TReeMcjb+eHWzVifGJKszo=
