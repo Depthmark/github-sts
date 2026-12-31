@@ -4,6 +4,7 @@
 package policy
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/depthmark/github-sts/internal/yamlstrict"
 	"gopkg.in/yaml.v3"
@@ -34,13 +36,14 @@ const maxPatternSteps = 10_000
 // holds it for seconds. A usual policy is under 1 KB, and the largest mapping of
 // the published schema, permissions, has 55 keys.
 const (
-	maxPolicyBytes = 32 << 10
-	maxMappingKeys = 100
+	maxPolicyBytes  = 32 << 10
+	maxMappingKeys  = 100
+	maxDecodeErrors = 10
 )
 
-// ErrPolicyTooLarge is in the chain of the ValidationError ParsePolicy returns
+// ErrPolicyRefused is in the chain of the ValidationError ParsePolicy returns
 // for a policy it refused without decoding it.
-var ErrPolicyTooLarge = errors.New("the policy is too large")
+var ErrPolicyRefused = errors.New("the policy was refused before decoding")
 
 // ValidationError identifies a trust-policy definition that is syntactically
 // or structurally invalid. Callers should distinguish it from upstream fetch
@@ -201,16 +204,28 @@ func ValidResolution(m Resolution) bool {
 // declaredGitHubIssuers.
 func ParsePolicy(data []byte, declaredGitHubIssuers ...string) (*TrustPolicy, error) {
 	if len(data) > maxPolicyBytes {
-		return nil, validationErrorf("%w: over the limit of %d bytes", ErrPolicyTooLarge, maxPolicyBytes)
+		return nil, validationErrorf("%w: over the limit of %d bytes", ErrPolicyRefused, maxPolicyBytes)
+	}
+	// The parser copies the prefix of a %TAG directive into every node, so this
+	// check comes before any parse. UTF-16 would hide the directive from it.
+	if !utf8.Valid(data) || bytes.Contains(data, []byte("%TAG")) {
+		return nil, validationErrorf("%w: it must be UTF-8 without a %%TAG directive", ErrPolicyRefused)
 	}
 	// A Node keeps aliases as they are and compares no keys. Decode reports the
 	// syntax errors, so this one is dropped.
 	var root yaml.Node
-	if yaml.Unmarshal(data, &root) == nil && hasLargeMapping(&root) {
-		return nil, validationErrorf("%w: a mapping is over the limit of %d keys", ErrPolicyTooLarge, maxMappingKeys)
+	if yaml.Unmarshal(data, &root) == nil {
+		if err := checkShape(&root); err != nil {
+			return nil, validationErrorf("%w: %w", ErrPolicyRefused, err)
+		}
 	}
 	var p TrustPolicy
 	if err := yamlstrict.Decode(data, &p); err != nil {
+		var typeErr *yaml.TypeError
+		if errors.As(err, &typeErr) && len(typeErr.Errors) > maxDecodeErrors {
+			more := len(typeErr.Errors) - maxDecodeErrors
+			typeErr.Errors = append(typeErr.Errors[:maxDecodeErrors], fmt.Sprintf("and %d more", more))
+		}
 		return nil, validationErrorf("parsing trust policy YAML: %w", err)
 	}
 	if err := p.Validate(declaredGitHubIssuers...); err != nil {
@@ -219,11 +234,37 @@ func ParsePolicy(data []byte, declaredGitHubIssuers ...string) (*TrustPolicy, er
 	return &p, nil
 }
 
-// hasLargeMapping reports whether a mapping under n is over maxMappingKeys. A
-// mapping node holds its keys and values in turn.
-func hasLargeMapping(n *yaml.Node) bool {
-	return n.Kind == yaml.MappingNode && len(n.Content) > 2*maxMappingKeys ||
-		slices.ContainsFunc(n.Content, hasLargeMapping)
+// checkShape refuses the YAML features a policy does not need and that make a
+// small file expensive to decode, or make it read differently from what it means.
+func checkShape(n *yaml.Node) error {
+	if n.Kind == yaml.AliasNode {
+		return fmt.Errorf("line %d: aliases are not allowed", n.Line)
+	}
+	if n.Style&yaml.TaggedStyle != 0 {
+		return fmt.Errorf("line %d: explicit tags are not allowed", n.Line)
+	}
+	if n.Kind == yaml.MappingNode {
+		if len(n.Content) > 2*maxMappingKeys {
+			return fmt.Errorf("a mapping is over the limit of %d keys", maxMappingKeys)
+		}
+		lines := make(map[string]int, len(n.Content)/2)
+		for i := 0; i < len(n.Content); i += 2 {
+			key := n.Content[i]
+			if key.Kind != yaml.ScalarNode || key.Value == "<<" {
+				return fmt.Errorf("line %d: a mapping key must be plain text, and not a merge key", key.Line)
+			}
+			if line, ok := lines[key.Value]; ok {
+				return fmt.Errorf("line %d: mapping key %q already defined at line %d", key.Line, key.Value, line)
+			}
+			lines[key.Value] = key.Line
+		}
+	}
+	for _, child := range n.Content {
+		if err := checkShape(child); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EvalResult contains the outcome of a policy evaluation.

@@ -195,7 +195,7 @@ Toute réponse qui contient `help` envoie aussi `Vary: Accept-Language`. Le text
 
 Valider et analyser le contenu de `.github/sts/{app}/{identity}.sts.yaml` pour l'outillage d'éditeur tel que VS Code. Ce point de terminaison valide uniquement le contrat YAML de la politique de confiance. Il n'évalue pas les bundles Rego d'entreprise et ne renvoie jamais l'inventaire des exceptions.
 
-Ce point de terminaison ne demande aucun identifiant d'accès. Il refuse donc une politique de plus de 32 Ko, ou dont un objet contient plus de 100 clés, avant de la décoder : une seule requête ne peut pas monopoliser le processeur du broker. Avec `rate_limit.enabled`, ses requêtes et celles vers `/sts/exchange` partagent un même budget par adresse IP, et une requête au-delà de ce budget reçoit un `429`.
+Ce point de terminaison ne demande aucun identifiant d'accès. Il refuse donc une politique de plus de 32 Ko, ou dont un objet contient plus de 100 clés, et refuse les alias YAML, les tags explicites et les clés de fusion, avant de la décoder : une seule requête ne peut pas monopoliser le processeur du broker ni épuiser sa mémoire. Avec `rate_limit.enabled`, ses requêtes et celles vers `/sts/exchange` partagent un même budget par adresse IP, et une requête au-delà de ce budget reçoit un `429`.
 
 Envoyer du YAML brut :
 

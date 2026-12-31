@@ -147,11 +147,13 @@ schéma peut malgré tout être rejeté lors de l'échange :
   ce qu'elle répète : `(?:abc){1000}` demande 3 000 étapes, alors qu'un
   `subject_pattern` habituel en demande environ 50. L'échange renvoie alors
   `403` avec `trust_policy_invalid`, et l'événement d'audit indique la limite.
-- **Taille du fichier.** Le broker refuse une politique de plus de 32 Ko
-  (32 768 octets), ou dont un objet contient plus de 100 clés, avant de la
-  décoder, afin qu'une seule politique ne puisse pas monopoliser son processeur.
+- **YAML simple et borné.** Le broker refuse une politique de plus de 32 Ko
+  (32 768 octets), ou dont un objet contient plus de 100 clés, et refuse les
+  alias YAML, les tags explicites et les clés de fusion, avant de la décoder,
+  afin qu'une seule politique ne puisse pas monopoliser son processeur ni
+  épuiser sa mémoire. Une politique n'a besoin d'aucune de ces fonctions.
   L'échange renvoie alors `403` avec `trust_policy_invalid`, et l'événement
-  d'audit indique la limite.
+  d'audit indique ce qui a été refusé.
 - **Existence des identifiants.** `owner_id` et `repository_id` sont vérifiés
   quant à leur forme, pas à leur existence. Une faute de frappe qui reste
   numérique passe le schéma, puis ne correspond pas au jeton présenté.

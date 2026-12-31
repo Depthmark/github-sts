@@ -125,7 +125,7 @@ func validatePolicyContent(content string, declaredGitHubIssuers []string) Polic
 	// First, because the linter answers one diagnostic per unknown field: a
 	// policy over the size limit would get a reply 30 times its size.
 	pol, policyErr := policy.ParsePolicy([]byte(content), declaredGitHubIssuers...)
-	if errors.Is(policyErr, policy.ErrPolicyTooLarge) {
+	if errors.Is(policyErr, policy.ErrPolicyRefused) {
 		return PolicyValidationResponse{Valid: false, Diagnostics: []PolicyDiagnostic{{
 			Severity: "error",
 			Code:     DiagnosticPolicyValidationError,
