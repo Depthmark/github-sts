@@ -122,6 +122,16 @@ func policyOfKeys(count int) string {
 	return b.String()
 }
 
+// policyWithAlias is an otherwise valid policy whose target repository is an
+// alias of its source. It stands for the aliased long value that, before the
+// refusal, expanded into a megabyte-scale reply.
+func policyWithAlias() string {
+	return "issuer: https://token.actions.githubusercontent.com\n" +
+		"subject: workload-1\naudience: https://sts.example.com\n" +
+		"permissions: {contents: read}\n" +
+		"github:\n  sources: [&r {owner_id: \"1\", repository_id: \"2\"}]\n  target: *r\n"
+}
+
 // One diagnostic proves the policy was refused before it was decoded or
 // linted: the linter answers one diagnostic per unknown key.
 func TestPolicyValidationHandler_PolicyOverASizeLimit(t *testing.T) {
@@ -132,6 +142,10 @@ func TestPolicyValidationHandler_PolicyOverASizeLimit(t *testing.T) {
 	}{
 		{name: "bytes", policy: policyOfKeys(10_000), want: "limit of 32768 bytes"},
 		{name: "keys", policy: policyOfKeys(101), want: "limit of 100 keys"},
+		// An alias of one long value is how a policy under both limits still
+		// expands to megabytes once decoded. Refusing it keeps the reply the
+		// size of one diagnostic instead of the expansion.
+		{name: "alias", policy: policyWithAlias(), want: "aliases are not allowed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -141,6 +155,11 @@ func TestPolicyValidationHandler_PolicyOverASizeLimit(t *testing.T) {
 
 			if w.Code != http.StatusUnprocessableEntity {
 				t.Fatalf("status = %d, want 422; body=%.200s", w.Code, w.Body.String())
+			}
+			// The reply is one diagnostic that names the limit, never the
+			// refused policy expanded. A few hundred bytes is ample.
+			if w.Body.Len() > 4096 {
+				t.Errorf("reply is %d bytes, want it bounded to one diagnostic", w.Body.Len())
 			}
 			resp := decodeValidationResponse(t, w.Body.Bytes())
 			if len(resp.Diagnostics) != 1 {

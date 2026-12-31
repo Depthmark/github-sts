@@ -508,6 +508,7 @@ func TestExchange_PolicyOverALimit(t *testing.T) {
 	}{
 		{name: "patterns", policy: policyOverThePatternLimit(), want: []string{"subject_pattern", "limit of 10000 steps"}},
 		{name: "size", policy: policyOfKeys(10_000), want: []string{"limit of 32768 bytes"}},
+		{name: "alias", policy: policyWithAlias(), want: []string{"aliases are not allowed"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

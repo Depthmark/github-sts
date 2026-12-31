@@ -197,7 +197,7 @@ Every response that carries `help` also sends `Vary: Accept-Language`. The help 
 
 Validate and lint `.github/sts/{app}/{identity}.sts.yaml` content for editor tooling such as VS Code. This endpoint validates the YAML trust-policy contract only. It does not evaluate enterprise Rego bundles and never returns exception inventory.
 
-The endpoint takes no credential, so it refuses a policy over 32 KB, or with a mapping of more than 100 keys, before it decodes it: one request cannot hold the CPU of the broker. With `rate_limit.enabled`, its requests and those to `/sts/exchange` share one budget per IP address, and a request over the budget gets a `429`.
+The endpoint takes no credential, so it refuses a policy over 32 KB, or with a mapping of more than 100 keys, and refuses YAML aliases, explicit tags and merge keys, before it decodes it: one request cannot hold the CPU of the broker or exhaust its memory. With `rate_limit.enabled`, its requests and those to `/sts/exchange` share one budget per IP address, and a request over the budget gets a `429`.
 
 Send raw YAML:
 
