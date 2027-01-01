@@ -12,38 +12,57 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/depthmark/github-sts/internal/bundle"
+	"github.com/depthmark/github-sts/internal/oidc"
 	"github.com/depthmark/github-sts/internal/policy"
+	"github.com/depthmark/github-sts/internal/signer"
 	"github.com/depthmark/github-sts/internal/yamlstrict"
 	"gopkg.in/yaml.v3"
 )
 
-// instanceNamePattern restricts an instance's optional name to the same safe
-// character set as handler.safeFieldPattern (internal/handler/exchange.go),
-// since instance names become Prometheus label values. Duplicated here
-// rather than importing internal/handler from internal/config, which would
-// be an unusual upward layering dependency for one regex literal.
-var instanceNamePattern = regexp.MustCompile(`^[a-zA-Z0-9._/\-]+$`)
+// namePattern restricts the name of a pool instance or a cloud identity to the
+// same safe character set as handler.safeFieldPattern
+// (internal/handler/exchange.go), since instance names become Prometheus
+// label values and identity names appear in logs. Duplicated here rather than
+// importing internal/handler from internal/config, which would be an unusual
+// upward layering dependency for one regex literal.
+var namePattern = regexp.MustCompile(`^[a-zA-Z0-9._/\-]+$`)
+
+// maxNameLen caps the name of a pool instance or a cloud identity.
+const maxNameLen = 100
+
+// guidPattern matches a Microsoft Entra client or tenant ID, in any case. The
+// rule repeats the one in internal/signer/azure, which checks it again when it
+// opens a key: internal/config does not import the one package that links the
+// Azure SDK (ADR github-sts/0018, point 3).
+var guidPattern = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
 
 // Settings is the top-level configuration struct.
 type Settings struct {
-	Server            ServerConfig         `yaml:"server"`
-	Apps              map[string]AppConfig `yaml:"apps"`
-	OIDC              OIDCConfig           `yaml:"oidc"`
-	JTI               JTIConfig            `yaml:"jti"`
-	Policy            PolicyConfig         `yaml:"policy"`
-	BundleEnforcement string               `yaml:"bundle_enforcement"`
-	Bundles           []BundleConfig       `yaml:"bundles"`
-	Audit             AuditConfig          `yaml:"audit"`
-	Health            HealthConfig         `yaml:"health"`
-	Metrics           MetricsConfig        `yaml:"metrics"`
-	Tracing           TracingConfig        `yaml:"tracing"`
-	RateLimit         RateLimitConfig      `yaml:"rate_limit"`
+	Server ServerConfig         `yaml:"server"`
+	Apps   map[string]AppConfig `yaml:"apps"`
+	OIDC   OIDCConfig           `yaml:"oidc"`
+
+	// CloudIdentities are the identities the broker signs App JWTs as in a
+	// key management service, by name. YAML only: an environment variable
+	// form would be unreadable (ADR github-sts/0020).
+	CloudIdentities map[string]CloudIdentityConfig `yaml:"cloud_identities"`
+
+	JTI               JTIConfig       `yaml:"jti"`
+	Policy            PolicyConfig    `yaml:"policy"`
+	BundleEnforcement string          `yaml:"bundle_enforcement"`
+	Bundles           []BundleConfig  `yaml:"bundles"`
+	Audit             AuditConfig     `yaml:"audit"`
+	Health            HealthConfig    `yaml:"health"`
+	Metrics           MetricsConfig   `yaml:"metrics"`
+	Tracing           TracingConfig   `yaml:"tracing"`
+	RateLimit         RateLimitConfig `yaml:"rate_limit"`
 }
 
 // ServerConfig holds HTTP server settings.
@@ -113,16 +132,17 @@ func (s *ServerConfig) TLSCipherSuiteIDs() []uint16 {
 }
 
 // AppConfig holds per-application GitHub App settings. An app is backed by
-// either the legacy flat fields (AppID/PrivateKey(Path)) or a pool of
-// physical instances (Instances) — Validate rejects configs setting both or
-// neither. Load normalizes the flat form into a single-element Instances
+// either the legacy flat fields (AppID with PrivateKey, PrivateKeyPath or
+// Signer) or a pool of physical instances (Instances) — Validate rejects
+// configs setting both or neither. Load normalizes the flat form into a single-element Instances
 // pool, so every consumer downstream of Load only ever sees the Instances
 // shape; see (*Settings).normalizeInstances.
 type AppConfig struct {
 	// Legacy flat fields. Mutually exclusive with Instances.
-	AppID          int64  `yaml:"app_id"`
-	PrivateKey     string `yaml:"private_key"`
-	PrivateKeyPath string `yaml:"private_key_path"`
+	AppID          int64        `yaml:"app_id"`
+	PrivateKey     string       `yaml:"private_key"`
+	PrivateKeyPath string       `yaml:"private_key_path"`
+	Signer         SignerConfig `yaml:"signer"`
 
 	// Instances backs this logical app with a pool of N physical GitHub
 	// Apps so github-sts can spread /sts/exchange traffic across
@@ -156,9 +176,57 @@ type AppInstanceConfig struct {
 	PrivateKey     string `yaml:"private_key"`
 	PrivateKeyPath string `yaml:"private_key_path"`
 
+	// Signer names a key held by a key management service. It is the third
+	// key source, exclusive with PrivateKey and PrivateKeyPath: with it, the
+	// private key never enters this process (ADR github-sts/0018).
+	Signer SignerConfig `yaml:"signer"`
+
 	// ParsedKey is the RSA private key parsed from PrivateKey or
-	// PrivateKeyPath. Not serialized — populated during Load().
+	// PrivateKeyPath. Not serialized — populated during Load(). Nil when the
+	// instance uses Signer.
 	ParsedKey *rsa.PrivateKey `yaml:"-"`
+}
+
+// SignerConfig names a GitHub App key held by a key management service, and
+// the cloud identity that signs with it. The same two fields describe every
+// cloud: CloudIdentity names an entry of cloud_identities, whose cloud picks
+// the provider, and KeyID is the one string that cloud uses to name a key (for
+// Azure, the key's URL in the vault). The key identifier's syntax is the
+// provider's, checked when the server opens the key (ADR github-sts/0020).
+type SignerConfig struct {
+	CloudIdentity string `yaml:"cloud_identity"`
+	KeyID         string `yaml:"key_id"`
+}
+
+// IsSet reports whether any signer field is set.
+func (c SignerConfig) IsSet() bool {
+	return c.CloudIdentity != "" || c.KeyID != ""
+}
+
+// CloudIdentityConfig is one identity the broker authenticates to a cloud as,
+// defined once under cloud_identities and named by every signer that signs
+// as it. Exactly one cloud's block is set; Azure is the only cloud so far.
+// The broker always authenticates by workload identity: it exchanges its
+// Kubernetes service account token for this identity (ADR github-sts/0020).
+type CloudIdentityConfig struct {
+	Azure *AzureIdentityConfig `yaml:"azure"`
+}
+
+// Provider returns the signer provider this identity authenticates to.
+func (c CloudIdentityConfig) Provider() string {
+	if c.Azure != nil {
+		return signer.ProviderAzure
+	}
+	return ""
+}
+
+// AzureIdentityConfig is a Microsoft Entra identity, a user-assigned managed
+// identity whose federated credential trusts the broker's service account.
+// The fields carry the names Azure gives that resource's properties. Both are
+// GUIDs, checked when the server opens a key that signs as the identity.
+type AzureIdentityConfig struct {
+	ClientID string `yaml:"client_id"`
+	TenantID string `yaml:"tenant_id"`
 }
 
 // RotationConfig controls how AppPool selects among a logical app's pooled
@@ -188,6 +256,11 @@ type OIDCConfig struct {
 	// still required when this legacy-format escape hatch is false.
 	RequireImmutableSubjectClaims bool `yaml:"require_immutable_subject_claims"`
 
+	// GitHubIssuers declares extra GitHub issuers. Each one gets the identity
+	// contract of GitHub.com Actions with an immutable subject always required,
+	// and reaches only the Apps it lists.
+	GitHubIssuers []GitHubIssuerConfig `yaml:"github_issuers"`
+
 	// TrustedJWKSHosts pins additional `jwks_uri` hosts per issuer for
 	// providers that publish JWKS on a different host than the issuer
 	// (e.g., Google: accounts.google.com → www.googleapis.com). Default
@@ -198,6 +271,12 @@ type OIDCConfig struct {
 	// per-policy audience checks. Defense-in-depth against a permissive or
 	// misconfigured policy file leaking cross-RP token acceptance.
 	RequiredAudience string `yaml:"required_audience"`
+}
+
+// GitHubIssuerConfig declares one GitHub issuer and the Apps it may reach.
+type GitHubIssuerConfig struct {
+	Issuer string   `yaml:"issuer"`
+	Apps   []string `yaml:"apps"`
 }
 
 // JTIConfig holds JTI replay prevention settings.
@@ -473,11 +552,11 @@ func (s *Settings) Validate() error {
 	}
 
 	for name, app := range s.Apps {
-		hasFlatForm := app.AppID != 0 || app.PrivateKey != "" || app.PrivateKeyPath != ""
+		hasFlatForm := app.AppID != 0 || app.PrivateKey != "" || app.PrivateKeyPath != "" || app.Signer.IsSet()
 		hasInstances := len(app.Instances) > 0
 
 		if hasFlatForm && hasInstances {
-			return fmt.Errorf("app %q: app_id/private_key/private_key_path and instances are mutually exclusive", name)
+			return fmt.Errorf("app %q: app_id/private_key/private_key_path/signer and instances are mutually exclusive", name)
 		}
 
 		if hasInstances {
@@ -488,13 +567,8 @@ func (s *Settings) Validate() error {
 			if app.AppID == 0 {
 				return fmt.Errorf("app %q: app_id is required", name)
 			}
-			hasInline := app.PrivateKey != ""
-			hasPath := app.PrivateKeyPath != ""
-			if !hasInline && !hasPath {
-				return fmt.Errorf("app %q: private_key or private_key_path is required", name)
-			}
-			if hasInline && hasPath {
-				return fmt.Errorf("app %q: private_key and private_key_path are mutually exclusive", name)
+			if err := validateKeySource(fmt.Sprintf("app %q", name), app.PrivateKey, app.PrivateKeyPath, app.Signer); err != nil {
+				return err
 			}
 		}
 
@@ -530,6 +604,14 @@ func (s *Settings) Validate() error {
 		}
 
 		s.Apps[name] = app
+	}
+
+	if err := s.validateOneKeySourceKind(); err != nil {
+		return err
+	}
+
+	if err := s.validateCloudIdentities(); err != nil {
+		return err
 	}
 
 	if s.JTI.Backend == "redis" && s.RedisURL() == "" {
@@ -581,6 +663,9 @@ func (s *Settings) Validate() error {
 	if len(s.OIDC.AllowedIssuers) == 0 {
 		return fmt.Errorf("oidc.allowed_issuers must contain at least one issuer")
 	}
+	if err := s.validateGitHubIssuers(); err != nil {
+		return err
+	}
 
 	if s.RateLimit.Enabled {
 		if math.IsNaN(s.RateLimit.Rate) || math.IsInf(s.RateLimit.Rate, 0) || s.RateLimit.Rate <= 0 {
@@ -622,7 +707,7 @@ func (s *Settings) Validate() error {
 }
 
 // validateInstances validates a pooled app's instance list: each instance
-// needs an app_id and exactly one private key source, an optional name must
+// needs an app_id and exactly one key source, an optional name must
 // match the same safe character set used for Prometheus label values
 // elsewhere, and app_id must be unique within this one pool (a duplicate
 // here almost certainly means the same physical App was pasted in twice).
@@ -640,20 +725,12 @@ func validateInstances(appName string, instances []AppInstanceConfig) error {
 		if inst.AppID == 0 {
 			return fmt.Errorf("app %q: instances[%d]: app_id is required", appName, i)
 		}
-		hasInline := inst.PrivateKey != ""
-		hasPath := inst.PrivateKeyPath != ""
-		if !hasInline && !hasPath {
-			return fmt.Errorf("app %q: instance %s: private_key or private_key_path is required", appName, label)
-		}
-		if hasInline && hasPath {
-			return fmt.Errorf("app %q: instance %s: private_key and private_key_path are mutually exclusive", appName, label)
+		if err := validateKeySource(fmt.Sprintf("app %q: instance %s", appName, label), inst.PrivateKey, inst.PrivateKeyPath, inst.Signer); err != nil {
+			return err
 		}
 		if inst.Name != "" {
-			if len(inst.Name) > 100 {
-				return fmt.Errorf("app %q: instance %s: name exceeds maximum length of 100", appName, label)
-			}
-			if !instanceNamePattern.MatchString(inst.Name) {
-				return fmt.Errorf("app %q: instance %s: name contains invalid characters", appName, label)
+			if err := validateName(fmt.Sprintf("app %q: instance %s", appName, label), inst.Name); err != nil {
+				return err
 			}
 		}
 		if prev, dup := seen[inst.AppID]; dup {
@@ -675,6 +752,184 @@ func validateInstances(appName string, instances []AppInstanceConfig) error {
 		nameSeen[effectiveName] = label
 	}
 	return nil
+}
+
+// validateKeySource checks that exactly one of private_key, private_key_path
+// and signer gives an App its key, and that a signer names a cloud identity
+// and a key. prefix names the app, or the app and instance, in the error.
+// That the identity exists is validateCloudIdentities' check. The key
+// identifier's syntax belongs to its provider and is checked when the server
+// opens the key, still before it takes traffic.
+func validateKeySource(prefix, privateKey, privateKeyPath string, sc SignerConfig) error {
+	var set []string
+	if privateKey != "" {
+		set = append(set, "private_key")
+	}
+	if privateKeyPath != "" {
+		set = append(set, "private_key_path")
+	}
+	if sc.IsSet() {
+		set = append(set, "signer")
+	}
+	switch {
+	case len(set) == 0:
+		return fmt.Errorf("%s: one of private_key, private_key_path or signer is required", prefix)
+	case len(set) > 1:
+		return fmt.Errorf("%s: %s are mutually exclusive", prefix, strings.Join(set, " and "))
+	}
+	if !sc.IsSet() {
+		return nil
+	}
+	if sc.CloudIdentity == "" {
+		return fmt.Errorf("%s: signer.cloud_identity is required: the name of the cloud_identities entry that signs with this key", prefix)
+	}
+	if sc.KeyID == "" {
+		return fmt.Errorf("%s: signer.key_id is required", prefix)
+	}
+	return nil
+}
+
+// validateName checks the name of a pool instance or a cloud identity against
+// maxNameLen and namePattern. prefix names what is named, in the error.
+func validateName(prefix, name string) error {
+	if len(name) > maxNameLen {
+		return fmt.Errorf("%s: name exceeds maximum length of %d", prefix, maxNameLen)
+	}
+	if !namePattern.MatchString(name) {
+		return fmt.Errorf("%s: name contains invalid characters", prefix)
+	}
+	return nil
+}
+
+// validateEntraID checks that value, the setting at path, is a Microsoft
+// Entra ID: present and a GUID. what says which ID it is, in the error.
+func validateEntraID(path, value, what string) error {
+	if value == "" {
+		return fmt.Errorf("%s is required: %s", path, what)
+	}
+	if !guidPattern.MatchString(value) {
+		return fmt.Errorf("%s %q is not a GUID: it must be %s", path, value, what)
+	}
+	return nil
+}
+
+// validateCloudIdentities checks that every cloud identity has a valid name
+// and sets exactly one cloud with all of its fields, that every signer names
+// one that exists, and that every one is named by a signer. An identity no key
+// signs as is either a typo on the signer's side or a grant nobody uses; both
+// are refused rather than ignored. Identities and apps are walked in name
+// order, so a configuration with several mistakes reports the same one on
+// every start.
+func (s *Settings) validateCloudIdentities() error {
+	names := make([]string, 0, len(s.CloudIdentities))
+	for name := range s.CloudIdentities {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		ci := s.CloudIdentities[name]
+		prefix := "cloud_identities." + name
+		if err := validateName(prefix, name); err != nil {
+			return err
+		}
+		if ci.Azure == nil {
+			return fmt.Errorf("%s: azure is required, the one cloud github-sts signs in", prefix)
+		}
+		if err := validateEntraID(prefix+".azure.client_id", ci.Azure.ClientID, "the client ID of the user-assigned managed identity"); err != nil {
+			return err
+		}
+		if err := validateEntraID(prefix+".azure.tenant_id", ci.Azure.TenantID, "the tenant ID of the user-assigned managed identity"); err != nil {
+			return err
+		}
+	}
+
+	used := make(map[string]bool, len(s.CloudIdentities))
+	check := func(prefix string, sc SignerConfig) error {
+		if !sc.IsSet() {
+			return nil
+		}
+		if _, ok := s.CloudIdentities[sc.CloudIdentity]; !ok {
+			if len(names) == 0 {
+				return fmt.Errorf("%s: signer.cloud_identity %q is not defined: cloud_identities is empty", prefix, sc.CloudIdentity)
+			}
+			return fmt.Errorf("%s: signer.cloud_identity %q is not defined in cloud_identities (defined: %s)", prefix, sc.CloudIdentity, strings.Join(names, ", "))
+		}
+		used[sc.CloudIdentity] = true
+		return nil
+	}
+	appNames := make([]string, 0, len(s.Apps))
+	for name := range s.Apps {
+		appNames = append(appNames, name)
+	}
+	sort.Strings(appNames)
+	for _, name := range appNames {
+		app := s.Apps[name]
+		if len(app.Instances) == 0 {
+			if err := check(fmt.Sprintf("app %q", name), app.Signer); err != nil {
+				return err
+			}
+			continue
+		}
+		for i, inst := range app.Instances {
+			label := inst.Name
+			if label == "" {
+				label = fmt.Sprintf("#%d", i)
+			}
+			if err := check(fmt.Sprintf("app %q: instance %s", name, label), inst.Signer); err != nil {
+				return err
+			}
+		}
+	}
+	for _, name := range names {
+		if !used[name] {
+			return fmt.Errorf("cloud_identities.%s: no signer names this identity: remove it, or set signer.cloud_identity on the keys that sign as it", name)
+		}
+	}
+	return nil
+}
+
+// validateOneKeySourceKind enforces that a broker either signs every App JWT
+// with a key held by a key management service, or holds a PEM for every App
+// instance. With a mix, "this broker holds no private key" stops being one
+// fact an operator can check, and nothing may fall back from one kind to the
+// other (ADR github-sts/0018).
+func (s *Settings) validateOneKeySourceKind() error {
+	type source struct{ app, instance, field string }
+	var signers, pems []source
+	add := func(app, instance string, appID int64, privateKey string, sc SignerConfig) {
+		if instance == "" {
+			instance = strconv.FormatInt(appID, 10)
+		}
+		switch {
+		case sc.IsSet():
+			signers = append(signers, source{app, instance, "signer"})
+		case privateKey != "":
+			pems = append(pems, source{app, instance, "private_key"})
+		default:
+			pems = append(pems, source{app, instance, "private_key_path"})
+		}
+	}
+	for name, app := range s.Apps {
+		if len(app.Instances) == 0 {
+			add(name, "", app.AppID, app.PrivateKey, app.Signer)
+			continue
+		}
+		for _, inst := range app.Instances {
+			add(name, inst.Name, inst.AppID, inst.PrivateKey, inst.Signer)
+		}
+	}
+	if len(signers) == 0 || len(pems) == 0 {
+		return nil
+	}
+	first := func(list []source) source {
+		slices.SortFunc(list, func(a, b source) int {
+			return strings.Compare(a.app+"\x00"+a.instance, b.app+"\x00"+b.instance)
+		})
+		return list[0]
+	}
+	v, p := first(signers), first(pems)
+	return fmt.Errorf("every app instance must use signer, or every one private_key or private_key_path, never a mix: app %q instance %q uses %s, app %q instance %q uses %s",
+		v.app, v.instance, v.field, p.app, p.instance, p.field)
 }
 
 func (s *Settings) validateBundles() error {
@@ -844,6 +1099,32 @@ func isPinnedOCIRef(ref string) bool {
 	return true
 }
 
+// validateGitHubIssuers refuses any declared issuer github-sts cannot apply the
+// GitHub.com identity contract to, or that would reach an App by accident.
+func (s *Settings) validateGitHubIssuers() error {
+	seen := make(map[string]struct{}, len(s.OIDC.GitHubIssuers))
+	for i, declared := range s.OIDC.GitHubIssuers {
+		prefix := fmt.Sprintf("oidc.github_issuers[%d]", i)
+		if _, ok := oidc.GitHubIssuerInstance(declared.Issuer); !ok {
+			return fmt.Errorf("%s.issuer must be %s/<enterprise-slug> (got %q)", prefix, oidc.GitHubActionsIssuer, declared.Issuer)
+		}
+		if _, ok := seen[declared.Issuer]; ok {
+			return fmt.Errorf("%s.issuer duplicates an earlier issuer (got %q)", prefix, declared.Issuer)
+		}
+		seen[declared.Issuer] = struct{}{}
+		if !slices.Contains(s.OIDC.AllowedIssuers, declared.Issuer) {
+			return fmt.Errorf("%s.issuer must also be listed in oidc.allowed_issuers (got %q)", prefix, declared.Issuer)
+		}
+		if len(declared.Apps) == 0 {
+			return fmt.Errorf("%s.apps must list at least one app", prefix)
+		}
+		if err := s.validateBundleApps(prefix, declared.Apps); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Settings) validateBundleApps(prefix string, apps []string) error {
 	seen := make(map[string]struct{}, len(apps))
 	for _, app := range apps {
@@ -971,6 +1252,17 @@ func (s *Settings) RequiredAudience() string {
 	return s.OIDC.RequiredAudience
 }
 
+// GitHubIssuers returns the declared GitHub issuers. Call it on validated
+// settings, where every issuer has a known instance.
+func (s *Settings) GitHubIssuers() []oidc.GitHubIssuer {
+	issuers := make([]oidc.GitHubIssuer, 0, len(s.OIDC.GitHubIssuers))
+	for _, declared := range s.OIDC.GitHubIssuers {
+		instance, _ := oidc.GitHubIssuerInstance(declared.Issuer)
+		issuers = append(issuers, oidc.GitHubIssuer{Issuer: declared.Issuer, Instance: instance, Apps: declared.Apps})
+	}
+	return issuers
+}
+
 // RequireImmutableSubjectClaims reports whether GitHub.com Actions subjects
 // must carry immutable owner and repository IDs in their repo segment.
 func (s *Settings) RequireImmutableSubjectClaims() bool {
@@ -1000,6 +1292,7 @@ func (s *Settings) normalizeInstances() {
 				AppID:          app.AppID,
 				PrivateKey:     app.PrivateKey,
 				PrivateKeyPath: app.PrivateKeyPath,
+				Signer:         app.Signer,
 			}}
 		}
 		for i := range app.Instances {
@@ -1021,13 +1314,17 @@ func (s *Settings) normalizeInstances() {
 }
 
 // parsePrivateKeys parses PEM-encoded private keys for every instance of
-// every app. Must run after normalizeInstances, which guarantees Instances
-// is populated for every app regardless of whether it was configured via
-// the legacy flat fields or the instances: list.
+// every app that holds one. Must run after normalizeInstances, which
+// guarantees Instances is populated for every app regardless of whether it
+// was configured via the legacy flat fields or the instances: list. An
+// instance with a signer has no key to parse: its key stays in the vault.
 func (s *Settings) parsePrivateKeys() error {
 	for name, app := range s.Apps {
 		for i := range app.Instances {
 			inst := &app.Instances[i]
+			if inst.Signer.IsSet() {
+				continue
+			}
 
 			var pemData []byte
 			if inst.PrivateKey != "" {
@@ -1233,6 +1530,12 @@ func applyEnvOverrides(cfg *Settings) error {
 		if v := os.Getenv("GITHUBSTS_APP_" + upper + "_PRIVATE_KEY_PATH"); v != "" {
 			app.PrivateKeyPath = v
 		}
+		if v := os.Getenv("GITHUBSTS_APP_" + upper + "_SIGNER_CLOUD_IDENTITY"); v != "" {
+			app.Signer.CloudIdentity = v
+		}
+		if v := os.Getenv("GITHUBSTS_APP_" + upper + "_SIGNER_KEY_ID"); v != "" {
+			app.Signer.KeyID = v
+		}
 		if v := os.Getenv("GITHUBSTS_APP_" + upper + "_ORG_POLICY_REPO"); v != "" {
 			app.OrgPolicyRepo = v
 		}
@@ -1252,14 +1555,16 @@ func applyEnvOverrides(cfg *Settings) error {
 
 		// Indexed instance overrides: GITHUBSTS_APP_{NAME}_INSTANCE_{N}_*,
 		// 1-based and contiguous — stop at the first index where none of the
-		// four fields is set.
+		// six fields is set.
 		for i := 1; ; i++ {
 			prefix := fmt.Sprintf("GITHUBSTS_APP_%s_INSTANCE_%d_", upper, i)
 			appIDStr := os.Getenv(prefix + "APP_ID")
 			privKey := os.Getenv(prefix + "PRIVATE_KEY")
 			privKeyPath := os.Getenv(prefix + "PRIVATE_KEY_PATH")
+			signerCloudIdentity := os.Getenv(prefix + "SIGNER_CLOUD_IDENTITY")
+			signerKeyID := os.Getenv(prefix + "SIGNER_KEY_ID")
 			instName := os.Getenv(prefix + "NAME")
-			if appIDStr == "" && privKey == "" && privKeyPath == "" && instName == "" {
+			if appIDStr == "" && privKey == "" && privKeyPath == "" && signerCloudIdentity == "" && signerKeyID == "" && instName == "" {
 				break
 			}
 			for len(app.Instances) < i {
@@ -1278,6 +1583,12 @@ func applyEnvOverrides(cfg *Settings) error {
 			}
 			if privKeyPath != "" {
 				inst.PrivateKeyPath = privKeyPath
+			}
+			if signerCloudIdentity != "" {
+				inst.Signer.CloudIdentity = signerCloudIdentity
+			}
+			if signerKeyID != "" {
+				inst.Signer.KeyID = signerKeyID
 			}
 			if instName != "" {
 				inst.Name = instName

@@ -5,7 +5,6 @@ package github
 import (
 	"bytes"
 	"context"
-	"crypto/rsa"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,7 +19,6 @@ import (
 	"github.com/depthmark/github-sts/internal/metrics"
 	"github.com/depthmark/github-sts/internal/policy"
 	ststracing "github.com/depthmark/github-sts/internal/tracing"
-	"github.com/golang-jwt/jwt/v5"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/singleflight"
 )
@@ -30,22 +28,12 @@ import (
 // stale; this TTL ensures the service self-heals without a restart.
 const installationCacheTTL = 15 * time.Minute
 
-// appJWTCacheTTL controls how long the signed App JWT is reused. The JWT
-// itself is valid for 10 minutes; we cache for 9 minutes to leave a
-// 1-minute safety margin. This eliminates redundant RSA signings on the
-// hot path (~1-2ms each) without any security impact — the JWT is an
-// internal server credential that never leaves the service.
-const appJWTCacheTTL = 9 * time.Minute
-
 type cachedInstallation struct {
-	id          int64
-	permissions map[string]string // granted permissions on the installation
-	fetchedAt   time.Time
-}
-
-type cachedJWT struct {
-	token     string
-	expiresAt time.Time
+	id                  int64
+	permissions         map[string]string // granted permissions on the installation
+	repositorySelection string            // "all" or "selected"
+	htmlURL             string            // the installation's settings page
+	fetchedAt           time.Time
 }
 
 // AppTokenProvider creates permission-scoped GitHub installation tokens
@@ -54,32 +42,31 @@ type AppTokenProvider struct {
 	appName           string // logical app name (e.g. "checkout") — stable across a pool
 	instance          string // this credential's identity within its pool (e.g. "checkout-2" or app_id); equals appName's app_id for a non-pooled app
 	appID             int64
-	privateKey        *rsa.PrivateKey
+	credential        *AppCredentialSource
 	apiURL            string
 	httpClient        *http.Client
 	installationCache map[string]*cachedInstallation // org → entry
 	targetCache       map[string]*cachedTarget       // canonical owner/repository → entry
 	mu                sync.RWMutex
-	jwtCache          cachedJWT
-	jwtMu             sync.Mutex
 	quota             *QuotaStore // nil records nothing; see SetQuotaStore
 	installSF         singleflight.Group
 	targetSF          singleflight.Group
 }
 
-// NewAppTokenProvider creates a server-side AppTokenProvider. instance
-// labels this specific credential (e.g. "checkout-2") for metrics/logs when
-// it's one member of an AppPool; appName stays the logical app name shared
-// by every member of the same pool.
-func NewAppTokenProvider(appName, instance string, appID int64, privateKey *rsa.PrivateKey, apiURL string, httpClient *http.Client) *AppTokenProvider {
+// NewAppTokenProvider creates a server-side AppTokenProvider that
+// authenticates as the App through credential. The credential's app name and
+// instance label everything the provider records: instance identifies this
+// physical App (e.g. "checkout-2") when it's one member of an AppPool, and
+// the app name stays the logical name shared by every member of the pool.
+func NewAppTokenProvider(credential *AppCredentialSource, apiURL string, httpClient *http.Client) *AppTokenProvider {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
 	return &AppTokenProvider{
-		appName:           appName,
-		instance:          instance,
-		appID:             appID,
-		privateKey:        privateKey,
+		appName:           credential.appName,
+		instance:          credential.instance,
+		appID:             credential.appID,
+		credential:        credential,
 		apiURL:            apiURL,
 		httpClient:        httpClient,
 		installationCache: make(map[string]*cachedInstallation),
@@ -94,54 +81,81 @@ func NewAppTokenProvider(appName, instance string, appID int64, privateKey *rsa.
 type TokenMintError struct {
 	StatusCode int
 	Retryable  bool
+	// RetryAfter is how long GitHub asked callers to wait, set only for a
+	// rate limit or a 5xx: the failures that waiting can fix. See retryAfter.
+	RetryAfter time.Duration
 	Err        error
 }
 
 func (e *TokenMintError) Error() string { return e.Err.Error() }
 func (e *TokenMintError) Unwrap() error { return e.Err }
 
+// RepositoryAccessError reports a token request GitHub refused because the
+// App's installation cannot reach the requested repository. GitHub gives the
+// same answer for a repository left out of an installation limited to
+// selected repositories and for a repository that does not exist, so
+// RepositorySelection is what tells the two apart. It arrives wrapped in a
+// non-retryable *TokenMintError.
+type RepositoryAccessError struct {
+	App            string
+	Instance       string
+	AppID          int64
+	Repository     string // owner/repository as requested
+	InstallationID int64
+	// RepositorySelection is the installation's "all" or "selected", or ""
+	// when the installation lookup did not report it.
+	RepositorySelection string
+	// SettingsURL is the installation's settings page, where an org admin
+	// changes its repository access, or "" when unknown.
+	SettingsURL string
+}
+
+func (e *RepositoryAccessError) Error() string {
+	msg := fmt.Sprintf("github app %q instance %q (app_id: %d) cannot access repository %q: ",
+		e.App, e.Instance, e.AppID, e.Repository)
+	switch e.RepositorySelection {
+	case "selected":
+		msg += fmt.Sprintf("installation %d on %q is limited to selected repositories and this one is not among them — "+
+			"add it to the installation's repository access", e.InstallationID, extractOrg(e.Repository))
+		if e.SettingsURL != "" {
+			msg += " at " + e.SettingsURL
+		}
+	case "all":
+		msg += fmt.Sprintf("installation %d on %q can access all repositories, so this one most likely does not exist under that name",
+			e.InstallationID, extractOrg(e.Repository))
+	default:
+		msg += fmt.Sprintf("GitHub reports that it does not exist or is not among the repositories of installation %d", e.InstallationID)
+	}
+	return msg
+}
+
+// isRepositoryAccessRefusal reports whether a 422 body from the
+// access_tokens endpoint is GitHub's refusal to scope a token to a
+// repository the installation cannot reach. GitHub sends no code for it,
+// only the message "There is at least one repository that does not exist or
+// is not accessible to the parent installation."
+func isRepositoryAccessRefusal(body []byte) bool {
+	var refusal struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &refusal); err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(refusal.Message), "not accessible to the parent installation")
+}
+
 // GenerateAppJWT returns a short-lived JWT for authenticating as the GitHub
-// App. The signed token is cached for 9 minutes (valid for 10) to avoid
-// redundant RSA signing operations under load.
+// App. The signed token is cached for 9 minutes (valid for 10) by the
+// instance's AppCredentialSource, which the background pollers share.
 func (p *AppTokenProvider) GenerateAppJWT(ctx context.Context) (token string, err error) {
 	ctx, span := ststracing.Tracer().Start(ctx, "github.app_jwt.get",
 		trace.WithAttributes(ststracing.CacheAttributes(p.appName, p.instance, "app_jwt", "")...),
 	)
 	defer func() { endGitHubSpan(span, err) }()
 
-	p.jwtMu.Lock()
-	defer p.jwtMu.Unlock()
-
-	if p.jwtCache.token != "" && time.Now().Before(p.jwtCache.expiresAt) {
-		span.SetAttributes(ststracing.AttrCacheResult.String("hit"))
-		return p.jwtCache.token, nil
-	}
-	span.SetAttributes(ststracing.AttrCacheResult.String("miss"))
-
-	now := time.Now()
-	claims := jwt.MapClaims{
-		"iat": now.Add(-60 * time.Second).Unix(),
-		"exp": now.Add(10 * time.Minute).Unix(),
-		"iss": fmt.Sprintf("%d", p.appID),
-	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
-	_, signSpan := ststracing.Tracer().Start(ctx, "github.app_jwt.sign",
-		trace.WithAttributes(ststracing.GitHubOperationAttributes(p.appName, p.instance, "sign_app_jwt", "")...),
-	)
-	signed, err := tok.SignedString(p.privateKey)
-	if err != nil {
-		ststracing.MarkError(signSpan, "github_app_jwt_sign_failed")
-		signSpan.End()
-		return "", err
-	}
-	signSpan.SetAttributes(ststracing.StageResult("success"))
-	signSpan.End()
-
-	p.jwtCache = cachedJWT{
-		token:     signed,
-		expiresAt: now.Add(appJWTCacheTTL),
-	}
-	return signed, nil
+	token, cacheResult, err := p.credential.appJWT(ctx)
+	span.SetAttributes(ststracing.AttrCacheResult.String(cacheResult))
+	return token, err
 }
 
 // GetInstallationID resolves the GitHub App installation ID for the given scope.
@@ -224,25 +238,29 @@ func (p *AppTokenProvider) fetchInstallationID(ctx context.Context, org string) 
 				"install it at https://github.com/organizations/%s/settings/installations",
 			p.appName, p.instance, p.appID, org, org)}
 	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	// A rate-limited 403 is not a credential problem; it falls through to
+	// the generic branch below, which passes GitHub's wait on.
+	if resp.StatusCode == http.StatusUnauthorized || (resp.StatusCode == http.StatusForbidden && !isRetryableTokenMintStatus(resp)) {
 		metrics.GitHubAPICalls.WithLabelValues(p.appName, p.instance, "get_installation", "auth_error").Inc()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		return 0, &TokenMintError{StatusCode: resp.StatusCode, Retryable: true, Err: fmt.Errorf(
 			"github app %q instance %q (app_id: %d) authentication failed for org %q (HTTP %d) — "+
-				"verify the app_id and private_key are correct: %s",
+				"verify the app_id and the App's key (private_key, private_key_path or signer) are correct: %s",
 			p.appName, p.instance, p.appID, org, resp.StatusCode, string(body))}
 	}
 	if resp.StatusCode != http.StatusOK {
 		metrics.GitHubAPICalls.WithLabelValues(p.appName, p.instance, "get_installation", "error").Inc()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return 0, &TokenMintError{StatusCode: resp.StatusCode, Retryable: true, Err: fmt.Errorf(
+		return 0, &TokenMintError{StatusCode: resp.StatusCode, Retryable: true, RetryAfter: retryAfter(resp, time.Now()), Err: fmt.Errorf(
 			"resolving installation for org %q via app %q instance %q: GitHub API returned HTTP %d: %s",
 			org, p.appName, p.instance, resp.StatusCode, string(body))}
 	}
 
 	var install struct {
-		ID          int64             `json:"id"`
-		Permissions map[string]string `json:"permissions"`
+		ID                  int64             `json:"id"`
+		Permissions         map[string]string `json:"permissions"`
+		RepositorySelection string            `json:"repository_selection"`
+		HTMLURL             string            `json:"html_url"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&install); err != nil {
 		return 0, &TokenMintError{StatusCode: resp.StatusCode, Retryable: true, Err: err}
@@ -251,12 +269,15 @@ func (p *AppTokenProvider) fetchInstallationID(ctx context.Context, org string) 
 	metrics.GitHubAPICalls.WithLabelValues(p.appName, p.instance, "get_installation", "ok").Inc()
 
 	// Cache the result with timestamp. We capture the installation's granted
-	// permissions so we can diff them against requested permissions on a 422.
+	// permissions so we can diff them against requested permissions on a 422,
+	// and its repository selection so a repository refusal can say why.
 	p.mu.Lock()
 	p.installationCache[org] = &cachedInstallation{
-		id:          install.ID,
-		permissions: install.Permissions,
-		fetchedAt:   time.Now(),
+		id:                  install.ID,
+		permissions:         install.Permissions,
+		repositorySelection: install.RepositorySelection,
+		htmlURL:             install.HTMLURL,
+		fetchedAt:           time.Now(),
 	}
 	p.mu.Unlock()
 
@@ -283,6 +304,26 @@ func (p *AppTokenProvider) GetGrantedPermissions(scope string) map[string]string
 		out[k] = v
 	}
 	return out
+}
+
+// repositoryAccessError describes GitHub's refusal to scope a token to
+// scope's repository, using the installation details cached by
+// GetInstallationID.
+func (p *AppTokenProvider) repositoryAccessError(scope string, installationID int64) *RepositoryAccessError {
+	accessErr := &RepositoryAccessError{
+		App:            p.appName,
+		Instance:       p.instance,
+		AppID:          p.appID,
+		Repository:     scope,
+		InstallationID: installationID,
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if entry, ok := p.installationCache[extractOrg(scope)]; ok && entry.id == installationID {
+		accessErr.RepositorySelection = entry.repositorySelection
+		accessErr.SettingsURL = entry.htmlURL
+	}
+	return accessErr
 }
 
 // MintedToken is one installation token plus the grant GitHub actually
@@ -524,6 +565,14 @@ func (p *AppTokenProvider) getInstallationToken(ctx context.Context, scope strin
 		metrics.GitHubAPICalls.WithLabelValues(p.appName, p.instance, "create_token", "error").Inc()
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 
+		// A repository the installation cannot reach is not a permissions
+		// problem, so skip the diff below: it would only point the operator
+		// at the wrong fix. The caller logs this error with its trace_id.
+		if isRepositoryAccessRefusal(respBody) {
+			return MintedToken{}, &TokenMintError{StatusCode: resp.StatusCode, Retryable: false,
+				Err: p.repositoryAccessError(scope, installationID)}
+		}
+
 		// Diff the requested permissions against what the installation
 		// actually has, so the operator sees exactly which permission is
 		// missing or insufficient (GitHub's 422 body doesn't say).
@@ -555,6 +604,7 @@ func (p *AppTokenProvider) getInstallationToken(ctx context.Context, scope strin
 		return MintedToken{}, &TokenMintError{
 			StatusCode: resp.StatusCode,
 			Retryable:  isRetryableTokenMintStatus(resp),
+			RetryAfter: retryAfter(resp, time.Now()),
 			Err: fmt.Errorf("creating installation token for app %q instance %q scope %q: GitHub API returned HTTP %d: %s",
 				p.appName, p.instance, scope, resp.StatusCode, string(respBody)),
 		}
@@ -647,6 +697,39 @@ func isRetryableTokenMintStatus(resp *http.Response) bool {
 		}
 	}
 	return false
+}
+
+const (
+	// upstreamRetryAfter is the wait suggested after a GitHub 5xx, which
+	// names none of its own.
+	upstreamRetryAfter = 10 * time.Second
+	// rateLimitRetryAfter is GitHub's documented minimum wait for a rate
+	// limit that names no reset time.
+	rateLimitRetryAfter = time.Minute
+	// maxRetryAfter caps the wait at one primary rate-limit window.
+	maxRetryAfter = time.Hour
+)
+
+// retryAfter returns how long a caller should wait before retrying resp,
+// in whole seconds, or 0 when waiting would not help. It is non-zero
+// exactly when isRetryableTokenMintStatus reports a rate limit or a 5xx:
+// a secondary limit's Retry-After, a primary limit's X-RateLimit-Reset, or
+// upstreamRetryAfter for a 5xx.
+func retryAfter(resp *http.Response, now time.Time) time.Duration {
+	if !isRetryableTokenMintStatus(resp) {
+		return 0
+	}
+	wait := upstreamRetryAfter
+	if resp.StatusCode < 500 {
+		wait = rateLimitRetryAfter
+		if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
+			wait = time.Duration(secs) * time.Second
+		} else if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+			wait = time.Unix(reset, 0).Sub(now)
+		}
+	}
+	wait = min(max(wait, time.Second), maxRetryAfter)
+	return (wait + time.Second - 1).Truncate(time.Second)
 }
 
 // ExtractRateLimitHeaders parses GitHub rate limit headers from an HTTP

@@ -103,10 +103,17 @@ your own refresh interval rather than treating the absence as an error.
 Error responses share this shape:
 
 ```json
-{ "error": "forbidden", "code": "policy_denied", "trace_id": "abc-123" }
+{
+  "error": "forbidden",
+  "code": "policy_denied",
+  "trace_id": "abc-123",
+  "help": {
+    "en": "A valid trust policy did not match this workload: its subject, a claim_pattern, the source repository or the target repository differs. Compare the policy with your token's claims, and give the trace_id to your github-sts operator for the exact mismatch."
+  }
+}
 ```
 
-`error` is deliberately generic so attackers can't probe the validator. Use the `code` field (the machine-readable error code) to branch in your client logic, and `trace_id` to correlate with server/audit logs (the log line carries the full reason).
+`error` is deliberately generic so attackers can't probe the validator. Use the `code` field (the machine-readable error code) to branch in your client logic, and `trace_id` to correlate with server/audit logs (the log line carries the full reason). `help` tells a person what to do about `code`, in English unless the request asks for French: see [Help in English or French](#help-language).
 
 | Status | `code` | What to fix |
 |---|---|---|
@@ -115,23 +122,60 @@ Error responses share this shape:
 | `403` | `github_identity_invalid` | GitHub.com source identity is missing immutable ID claims, has contradictory repository claims, or uses a legacy `sub` while immutable subjects are required. Check repository OIDC settings and the audit reason at `trace_id`. |
 | `403` | `audience_mismatch` | Token's `aud` does not match the policy's `audience:`. Pass the right value to `core.getIDToken(<audience>)` or update the policy. |
 | `403` | `app_unknown` | `?app=` does not match a configured app. Check spelling or omit when only one app is configured. |
+| `403` | `issuer_not_enabled` | The token's issuer is declared in `oidc.github_issuers`, and the requested App is not in its `apps` list. Add the App there or request an App it lists. |
 | `403` | `policy_not_found` | No `.sts.yaml` for this `scope/app/identity`. Verify the file path: `{base_path}/{app}/{identity}.sts.yaml` in the target (or org policy) repo. |
 | `403` | `trust_policy_invalid` | The loaded policy is malformed, lacks a workload selector or required GitHub ID binding, or otherwise violates the policy contract. Fix the target policy; details are in the audit log. |
 | `403` | `policy_denied` | A valid policy did not match the workload or exact immutable source-to-target relationship. Check the audit log line at `trace_id` for the precise mismatch. |
 | `403` | `org_policy_denied` | Enterprise policy was evaluated and denied the exchange after the YAML policy allowed it. Check audit `bundle_decisions` for bundle, package, rule, exception, and reason details. |
-| `405` | `method_not_allowed` | Use `GET` or `POST`. |
+| `405` | `method_not_allowed` | The endpoint does not accept this method. The `Allow` header names the methods it does: `GET, POST` for `/sts/exchange`, `POST` for `/sts/v1/trust-policy/validate`, and `GET, HEAD` for `/sts/v1/trust-policy.json`. |
 | `409` | `replay_detected` | JTI already consumed; obtain a fresh OIDC token. |
+| `503` | `oidc_unavailable` | The server could not fetch the keys of the token's issuer, so it never judged the token. Retry after `Retry-After` seconds with the same token. If it persists, check the server's route to the issuer's discovery and `jwks_uri` endpoints. |
 | `503` | `bundle_stale` | A configured bundle is older than `max_staleness` and uses fail-closed behavior. Restore bundle pull/verification or raise `max_staleness` intentionally. |
 | `503` | `bundle_unavailable` | Required mode could not prove that the mandatory baseline participated. Restore the global baseline and retry. |
 | `503` | `bundle_evaluation_failed` | Bundle evaluation faulted, such as a timeout, strict built-in error, or malformed decision result. Inspect the server log at `trace_id`. |
 | `500` | `internal_error` | Server-side problem (cache backend, app misconfig). Check server logs at `trace_id`. |
 | `502` | `upstream_error` | Policy fetch or GitHub token mint failed. Check server logs at `trace_id`. |
 
+A `502` carries `Retry-After` in seconds when GitHub rate limited the App or answered with a 5xx: wait that long, then retry. After a rate limit, the value is GitHub's own reset time, capped at one hour; after a 5xx, it is 10 seconds. A `502` without `Retry-After` will not succeed on retry until an operator fixes the cause.
+
 Bundle-related audit events always include `bundle_enforcement`. Once the bundle
 path is reached, `bundle_digest` and `org_decision.applicable` /
 `org_decision.evaluated` record participation; completed evaluations add
 `bundle_decisions`. This distinguishes `org_policy_denied` from dependency and
 evaluation failures.
+
+### Help in English or French {#help-language}
+
+Read what to fix in French, or in both languages, by sending `Accept-Language` with the request:
+
+```bash
+curl -H "Authorization: Bearer $OIDC_TOKEN" \
+  -H "Accept-Language: en, fr" \
+  "https://sts.example.com/sts/exchange?scope=myorg/myrepo&app=default&identity=ci"
+```
+
+```json
+{
+  "error": "forbidden",
+  "code": "audience_mismatch",
+  "trace_id": "abc-123",
+  "help": {
+    "en": "The token's audience does not match the trust policy. Request the token with the policy's audience value, for example core.getIDToken('<audience>') in GitHub Actions.",
+    "fr": "L'audience du jeton ne correspond pas à la politique de confiance. Demandez le jeton avec la valeur audience de la politique, par exemple core.getIDToken('<audience>') dans GitHub Actions."
+  }
+}
+```
+
+The language with the highest weight wins, and a region such as `fr-CA` counts as its language. When English and French share the highest weight, `help` carries both:
+
+| `Accept-Language` | `help` carries | `Content-Language` |
+|---|---|---|
+| Absent, `*`, or only unsupported languages such as `de` | `en` | `en` |
+| `fr` or `fr-CA` | `fr` | `fr` |
+| `en, fr` | `en` and `fr` | `en, fr` |
+| `fr, en;q=0.9` | `fr` | `fr` |
+
+Every response that carries `help` also sends `Vary: Accept-Language`. The help text is fixed for each `code`: it never quotes your token, your request or a trust policy, so it reveals nothing `code` does not, and the exact reason stays in the audit log at `trace_id`. `error`, `code` and `trace_id` keep the same values in every language, so branch on `code`, never on `help`.
 
 ## Trust Policy Validation
 
@@ -177,7 +221,10 @@ Invalid policy content returns `422` with diagnostics:
       "message": "subject and subject_pattern are mutually exclusive",
       "path": "$.subject_pattern",
       "line": 3,
-      "column": 1
+      "column": 1,
+      "help": {
+        "en": "subject and subject_pattern cannot both be set. Keep subject for an exact match, or subject_pattern for a regular expression."
+      }
     }
   ]
 }
@@ -185,9 +232,11 @@ Invalid policy content returns `422` with diagnostics:
 
 Diagnostic severities are `error` or `warning`. Errors include YAML parse errors, unknown fields, selector conflicts, unsupported `repositories`, invalid immutable IDs, and the same trust-policy validation errors enforced by the exchange path.
 
+`message` states the specific finding in English. `help` says what to do about the diagnostic's `code`, in the languages `Accept-Language` picks, by the rules in [Help in English or French](#help-language).
+
 ### `GET /sts/v1/trust-policy.json`
 
-Return the JSON Schema file from the loaded bundle at `/data/sts/v1/trust-policy.json`. The broker republishes those bytes without interpreting them, so this endpoint reflects whatever schema the operator's own Rego bundle ships. It depends on an enabled bundle that carries the schema document and returns `503` if the bundle integration is disabled or the schema file is missing.
+Return the JSON Schema file from the loaded bundle at `/data/sts/v1/trust-policy.json`. The broker republishes those bytes without interpreting them, so this endpoint reflects whatever schema the operator's own Rego bundle ships. It depends on an enabled bundle that carries the schema document and returns `503` if the bundle integration is disabled or the schema file is missing. `HEAD` returns the same status and headers without the body, so an editor can check the `ETag` without downloading the schema.
 
 Most users do not need this endpoint. The project's own trust policy schema is published as a static file that needs no broker and no authentication: see [Trust Policy Schema]({{< relref "/reference/policy-schema" >}}). Use this endpoint when a deployment has customised the schema in its bundle and editors should follow that customised version.
 
@@ -246,6 +295,10 @@ uses HTTP only for local verification.
 
 Its `security` object reports `require_immutable_subject_claims`,
 `bundle_enforcement`, and `yaml_only_authorization_possible`.
+`require_immutable_subject_claims` describes the default GitHub.com issuer. When
+`oidc.github_issuers` is set, `github_issuers` lists each declared issuer with
+its `instance` and its own `require_immutable_subject_claims`, which is always
+`true`. It leaves out the Apps, because `/health` can be unauthenticated.
 `yaml_only_authorization_possible` is always `false` in required mode. In
 optional mode, it is `true` only when at least one configured App lacks both
 global bundle coverage and App-scoped bundle coverage. This field describes a
@@ -292,5 +345,24 @@ err = client.RevokeToken(ctx, token, "https://api.github.com")
 ```
 
 `NewAppTokenProvider(appID int64, pemData []byte, owner, apiURL string, opts ...Option)` returns `(*AppTokenProvider, error)`; its `Token(ctx context.Context) (string, error)` method mints a token. `STSTokenProvider` is a plain struct with a `Token(ctx)` method (there is no constructor). `client.DefaultSATokenPath` is `/var/run/secrets/tokens/github-sts-token`.
+
+When github-sts refuses the exchange, `STSTokenProvider.Token` returns a `*client.ExchangeError`. Branch on its `Code` and hand its `TraceID` to an operator, who finds the full reason in the server log. It carries only what the [error response](#error-responses) already holds, so it exposes nothing more to the caller.
+
+```go
+token, err := stsProvider.Token(ctx)
+var exchangeErr *client.ExchangeError
+if errors.As(err, &exchangeErr) && exchangeErr.Code == "replay_detected" {
+    // The service account token was already used: wait for a fresh one.
+}
+```
+
+`ExchangeError.Help` holds the response's `help` object, keyed by language. Set `AcceptLanguage` on the provider to read it in French or in both languages; the value is sent as the `Accept-Language` header, by the rules in [Help in English or French](#help-language):
+
+```go
+stsProvider.AcceptLanguage = "en, fr"
+if _, err := stsProvider.Token(ctx); errors.As(err, &exchangeErr) {
+    log.Printf("%v\n%s\n%s", err, exchangeErr.Help["en"], exchangeErr.Help["fr"])
+}
+```
 
 The client lives at [`client/`](https://github.com/Depthmark/github-sts/tree/main/client) and is importable as `github.com/depthmark/github-sts/client`.

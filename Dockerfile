@@ -8,7 +8,7 @@
 # runner. GOARCH below cross-compiles the target binary, which avoids running
 # the whole toolchain under QEMU emulation on the non-native platform.
 # ─────────────────────────────────────────────────────────────────────────────
-FROM --platform=$BUILDPLATFORM cgr.dev/chainguard/go:latest@sha256:dfc7276d44e7b8c749c91ea5bf186cac7457da68e6d290afe8c47c0be1270d79 AS builder
+FROM --platform=$BUILDPLATFORM cgr.dev/chainguard/go:latest@sha256:0a7699f811a5f730a1cbaf14affbf6c13894119e8976910dcf7b861516430e62 AS builder
 
 WORKDIR /build
 
@@ -40,7 +40,7 @@ RUN --mount=type=cache,target=/cache/mod,sharing=locked \
 # nonroot uid 65532 by default. Pinned by multi-arch index digest.
 # Refresh with: docker buildx imagetools inspect cgr.dev/chainguard/static:latest
 # ─────────────────────────────────────────────────────────────────────────────
-FROM cgr.dev/chainguard/static:latest@sha256:bf639cba19ba56329e6907ac26a7afcdde57a80b6aa66d5100da6883196e6b82
+FROM cgr.dev/chainguard/static:latest@sha256:599c3cd7597b84aa149c4282beecc8c6d4e1cb5c95dc8d982e70cd0a2a9147a2
 
 # ── OCI image metadata ───────────────────────────────────────────────────────
 # org.opencontainers.image.created is required by Artifact Hub but is NOT set
@@ -72,8 +72,8 @@ LABEL io.artifacthub.package.contains-security-updates="false"
 # line inside this block, so the readme URL stays pinned to the tag being
 # built. readme-url must resolve to raw markdown, not rendered HTML.
 # x-release-please-start-version
-LABEL org.opencontainers.image.version="0.1.1"
-LABEL io.artifacthub.package.readme-url="https://raw.githubusercontent.com/Depthmark/github-sts/v0.1.1/README.md"
+LABEL org.opencontainers.image.version="0.1.4"
+LABEL io.artifacthub.package.readme-url="https://raw.githubusercontent.com/Depthmark/github-sts/v0.1.4/README.md"
 # x-release-please-end
 
 COPY --from=builder /github-sts /github-sts

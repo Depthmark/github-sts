@@ -10,12 +10,14 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/depthmark/github-sts/internal/audit"
 	"github.com/depthmark/github-sts/internal/bundle"
 	"github.com/depthmark/github-sts/internal/github"
+	"github.com/depthmark/github-sts/internal/help"
 	"github.com/depthmark/github-sts/internal/jti"
 	"github.com/depthmark/github-sts/internal/metrics"
 	"github.com/depthmark/github-sts/internal/oidc"
@@ -90,11 +92,14 @@ func expiresIn(expiresAt, now time.Time) int64 {
 // safe to surface to callers — operators use it to tell apart "fix the
 // workflow" from "fix the policy" failures without log access. TraceID is
 // the per-request identifier also emitted in audit/server logs; give it to
-// ops to find the matching log line, which carries the full reason.
+// ops to find the matching log line, which carries the full reason. Help
+// says what to do about Code, in the languages the request's
+// Accept-Language picked; it is fixed per code, so it is as generic as Code.
 type ErrorResponse struct {
-	Error   string `json:"error"`
-	Code    string `json:"code,omitempty"`
-	TraceID string `json:"trace_id,omitempty"`
+	Error   string    `json:"error"`
+	Code    string    `json:"code,omitempty"`
+	TraceID string    `json:"trace_id,omitempty"`
+	Help    help.Text `json:"help,omitempty"`
 }
 
 // Error codes returned in ErrorResponse.Code. These are a stable public API —
@@ -109,12 +114,14 @@ const (
 	CodeGitHubIdentityInvalid = "github_identity_invalid" // GitHub identity claims are missing, malformed, or contradictory
 	CodeAudienceMismatch      = "audience_mismatch"       // token aud did not match policy.audience
 	CodeAppUnknown            = "app_unknown"             // requested ?app= is not configured on the server
+	CodeIssuerNotEnabled      = "issuer_not_enabled"      // token issuer is declared but the requested app does not list it
 	CodePolicyNotFound        = "policy_not_found"        // no .sts.yaml for this scope/app/identity
 	CodeTrustPolicyInvalid    = "trust_policy_invalid"    // policy definition is malformed or structurally unsafe
 	CodePolicyDenied          = "policy_denied"           // policy exists but evaluation failed (subject/claim_pattern)
 	CodeOrgPolicyDenied       = "org_policy_denied"       // org-rego bundle blocked this request at exchange time
 
 	// 503 — server is up but a dependency is degraded.
+	CodeOIDCUnavailable        = "oidc_unavailable"         // the token issuer's keys could not be fetched; retry
 	CodeBundleStale            = "bundle_stale"             // bundle hasn't refreshed in time and fail_mode=closed
 	CodeBundleUnavailable      = "bundle_unavailable"       // mandatory baseline did not participate
 	CodeBundleEvaluationFailed = "bundle_evaluation_failed" // timeout, strict built-in error, or other evaluation fault
@@ -144,6 +151,11 @@ type ExchangeHandler struct {
 	slogger                       *slog.Logger
 	trustForwardedHeaders         bool
 	bundleManager                 bundle.Manager
+
+	// githubIssuers holds the issuers from oidc.github_issuers by URL, and
+	// githubIssuerURLs the same URLs for policy validation.
+	githubIssuers    map[string]oidc.GitHubIssuer
+	githubIssuerURLs []string
 
 	// validator is the OIDC token validator. Production wires
 	// oidc.Validate; tests override to inject synthetic claims so the
@@ -189,6 +201,17 @@ func NewExchangeHandler(
 	}
 }
 
+// SetGitHubIssuers installs the issuers from oidc.github_issuers. Set once at
+// startup, before the handler serves a request.
+func (h *ExchangeHandler) SetGitHubIssuers(issuers []oidc.GitHubIssuer) {
+	h.githubIssuers = make(map[string]oidc.GitHubIssuer, len(issuers))
+	h.githubIssuerURLs = make([]string, 0, len(issuers))
+	for _, issuer := range issuers {
+		h.githubIssuers[issuer.Issuer] = issuer
+		h.githubIssuerURLs = append(h.githubIssuerURLs, issuer.Issuer)
+	}
+}
+
 // ServeHTTP handles the token exchange request.
 func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
@@ -196,37 +219,39 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	traceID := traceIDFromContext(r)
 
-	// Only GET and POST are allowed.
+	// Only GET and POST are allowed. RFC 9110 requires a 405 to name the
+	// methods that are.
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, ErrorResponse{Error: "method not allowed", Code: CodeMethodNotAllowed, TraceID: traceID})
+		w.Header().Set("Allow", "GET, POST")
+		writeError(w, r, http.StatusMethodNotAllowed, ErrorResponse{Error: "method not allowed", Code: CodeMethodNotAllowed, TraceID: traceID})
 		return
 	}
 
 	// Parse request parameters.
 	req, err := parseExchangeRequest(r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
+		writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
 		return
 	}
 
 	// Validate required fields.
 	if req.Scope == "" || req.Identity == "" {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "scope and identity are required", Code: CodeBadRequest, TraceID: traceID})
+		writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: "scope and identity are required", Code: CodeBadRequest, TraceID: traceID})
 		return
 	}
 
 	// Validate field characters and length to prevent metrics cardinality abuse.
 	if err := validateField("scope", req.Scope, 200); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
+		writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
 		return
 	}
 	if err := validateField("identity", req.Identity, 100); err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
+		writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
 		return
 	}
 	if req.AppName != "" {
 		if err := validateField("app", req.AppName, 100); err != nil {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
+			writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
 			return
 		}
 	}
@@ -234,17 +259,17 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// body reaches the map directly, so guard it here too.
 	for name, level := range req.Permissions {
 		if err := validateField("permission name", name, 64); err != nil {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
+			writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
 			return
 		}
 		if err := validateField("permission level", level, 16); err != nil {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
+			writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
 			return
 		}
 	}
 	targetScope, err := github.ParseRepositoryScope(req.Scope)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
+		writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: err.Error(), Code: CodeBadRequest, TraceID: traceID})
 		return
 	}
 
@@ -274,7 +299,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		event.ErrorReason = "missing or invalid authorization header"
 		event.DurationMS = msSince(start)
 		h.emitResult(event, req, start)
-		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeOIDCInvalid, TraceID: traceID})
+		writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeOIDCInvalid, TraceID: traceID})
 		return
 	}
 
@@ -284,10 +309,32 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	oidcCtx, oidcSpan := startStage(requestCtx, "sts.oidc.validate")
 	claims, err := validate(oidcCtx, bearer, h.allowedIssuers)
-	if err != nil {
+	switch {
+	case errors.Is(err, oidc.ErrIssuerUnavailable):
+		endStage(oidcSpan, "", "oidc_issuer_unavailable")
+	case err != nil:
 		endStage(oidcSpan, "invalid", "")
-	} else {
+	default:
 		endStage(oidcSpan, "success", "")
+	}
+	// The token was never judged, so the caller has nothing to fix: tell it
+	// to retry. Rejected before the JTI is reserved, so the same token works.
+	if errors.Is(err, oidc.ErrIssuerUnavailable) {
+		event.Result = audit.ResultOIDCUnavailable
+		event.ErrorReason = fmt.Sprintf("oidc issuer unavailable: %v", err)
+		event.DurationMS = msSince(start)
+		h.emitResult(event, req, start)
+		if h.slogger != nil {
+			h.slogger.Error("oidc issuer unavailable",
+				"trace_id", traceID,
+				"scope", req.Scope,
+				"identity", req.Identity,
+				"error", err,
+			)
+		}
+		w.Header().Set("Retry-After", "30")
+		writeError(w, r, http.StatusServiceUnavailable, ErrorResponse{Error: "service unavailable", Code: CodeOIDCUnavailable, TraceID: traceID})
+		return
 	}
 	if err != nil {
 		event.Issuer = claimString(claims, "iss")
@@ -305,21 +352,28 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"error", err,
 			)
 		}
-		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeOIDCInvalid, TraceID: traceID})
+		writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeOIDCInvalid, TraceID: traceID})
 		return
 	}
 
 	event.Issuer = claimString(claims, "iss")
 	event.Subject = claimString(claims, "sub")
-	if event.Issuer == oidc.GitHubActionsIssuer {
-		required := h.requireImmutableSubjectClaims
-		event.ImmutableSubjectRequired = &required
+	declaredIssuer, issuerDeclared := h.githubIssuers[event.Issuer]
+	immutableSubjectRequired := h.requireImmutableSubjectClaims || issuerDeclared
+	if event.Issuer == oidc.GitHubActionsIssuer || issuerDeclared {
+		event.ImmutableSubjectRequired = &immutableSubjectRequired
 	}
 
-	// GitHub.com repository identity is a broker-level security contract. It is
+	// GitHub repository identity is a broker-level security contract. It is
 	// validated before audience, JTI, app, or target policy work so malformed
-	// identity cannot consume state or probe target configuration.
-	sourceIdentity, err := oidc.ParseGitHubIdentity(claims, h.requireImmutableSubjectClaims)
+	// identity cannot consume state or probe target configuration. The issuer
+	// alone selects the rules, so ?app= cannot pick weaker ones.
+	var sourceIdentity *oidc.GitHubIdentity
+	if issuerDeclared {
+		sourceIdentity, err = oidc.ParseDeclaredGitHubIdentity(claims, declaredIssuer)
+	} else {
+		sourceIdentity, err = oidc.ParseGitHubIdentity(claims, h.requireImmutableSubjectClaims)
+	}
 	if err != nil {
 		reason := "github_identity_invalid"
 		var identityErr *oidc.GitHubIdentityError
@@ -340,7 +394,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"reason", reason,
 			)
 		}
-		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeGitHubIdentityInvalid, TraceID: traceID})
+		writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeGitHubIdentityInvalid, TraceID: traceID})
 		return
 	}
 	if sourceIdentity != nil {
@@ -369,7 +423,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"expected_audience", h.requiredAudience,
 			)
 		}
-		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeAudienceMismatch, TraceID: traceID})
+		writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeAudienceMismatch, TraceID: traceID})
 		return
 	}
 
@@ -404,7 +458,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"error", err,
 			)
 		}
-		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "internal error", Code: CodeInternal, TraceID: traceID})
+		writeError(w, r, http.StatusInternalServerError, ErrorResponse{Error: "internal error", Code: CodeInternal, TraceID: traceID})
 		return
 	}
 	if !isNew {
@@ -412,7 +466,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		event.ErrorReason = "token already used"
 		event.DurationMS = msSince(start)
 		h.emitResult(event, req, start)
-		writeJSON(w, http.StatusConflict, ErrorResponse{Error: "token replay detected", Code: CodeReplay, TraceID: traceID})
+		writeError(w, r, http.StatusConflict, ErrorResponse{Error: "token replay detected", Code: CodeReplay, TraceID: traceID})
 		return
 	}
 
@@ -460,10 +514,30 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			code = CodeInternal
 			msg = "internal error"
 		}
-		writeJSON(w, status, ErrorResponse{Error: msg, Code: code, TraceID: traceID})
+		writeError(w, r, status, ErrorResponse{Error: msg, Code: code, TraceID: traceID})
 		return
 	}
 	event.AppName = appName
+
+	// A declared issuer reaches only the Apps that list it, whatever the policy
+	// or the Rego bundle would say. Denied before any GitHub call.
+	if issuerDeclared && !declaredIssuer.EnabledFor(appName) {
+		event.Result = audit.ResultPolicyDenied
+		event.ErrorReason = fmt.Sprintf("issuer %q is not enabled for app %q", event.Issuer, appName)
+		event.DurationMS = msSince(start)
+		h.emitResult(event, req, start)
+		if h.slogger != nil {
+			h.slogger.Warn("issuer not enabled for app",
+				"trace_id", traceID,
+				"scope", req.Scope,
+				"app", appName,
+				"identity", req.Identity,
+				"issuer", event.Issuer,
+			)
+		}
+		writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeIssuerNotEnabled, TraceID: traceID})
+		return
+	}
 
 	// Resolve the caller-supplied target through the selected App before policy
 	// lookup. Names select the GitHub resource; immutable IDs authorize it.
@@ -491,13 +565,14 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"app", appName,
 				"identity", req.Identity,
 				"error", err,
+				"hint", classifyUpstreamError(err),
 			)
 		}
 		if errors.Is(err, github.ErrTargetScopeNotCanonical) {
-			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "target scope is not canonical", Code: CodeBadRequest, TraceID: traceID})
+			writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: "target scope is not canonical", Code: CodeBadRequest, TraceID: traceID})
 			return
 		}
-		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: "upstream error", Code: CodeUpstream, TraceID: traceID})
+		writeUpstreamError(w, r, err, traceID)
 		return
 	}
 	event.TargetRepositoryOwner = targetIdentity.Owner
@@ -537,7 +612,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if h.slogger != nil {
 				h.slogger.Warn("trust policy invalid", "trace_id", traceID, "scope", req.Scope, "app", appName, "identity", req.Identity, "error", err)
 			}
-			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeTrustPolicyInvalid, TraceID: traceID})
+			writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeTrustPolicyInvalid, TraceID: traceID})
 			return
 		}
 		event.Result = audit.ResultGitHubError
@@ -554,7 +629,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"hint", classifyUpstreamError(err),
 			)
 		}
-		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: "upstream error", Code: CodeUpstream, TraceID: traceID})
+		writeUpstreamError(w, r, err, traceID)
 		return
 	}
 	if pol == nil {
@@ -570,11 +645,11 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"identity", req.Identity,
 			)
 		}
-		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodePolicyNotFound, TraceID: traceID})
+		writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodePolicyNotFound, TraceID: traceID})
 		return
 	}
 	_, policyValidationSpan := startStage(requestCtx, "sts.policy.validate")
-	policyValidationErr := pol.Validate()
+	policyValidationErr := pol.Validate(h.githubIssuerURLs...)
 	if policyValidationErr != nil {
 		endStage(policyValidationSpan, "invalid", "")
 	} else {
@@ -588,7 +663,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.slogger != nil {
 			h.slogger.Warn("trust policy invalid", "trace_id", traceID, "scope", req.Scope, "app", appName, "identity", req.Identity, "error", err)
 		}
-		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeTrustPolicyInvalid, TraceID: traceID})
+		writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeTrustPolicyInvalid, TraceID: traceID})
 		return
 	}
 	// Recorded as soon as the policy is known to be well-formed, so every
@@ -622,7 +697,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"reason", event.ErrorReason,
 			)
 		}
-		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeAudienceMismatch, TraceID: traceID})
+		writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeAudienceMismatch, TraceID: traceID})
 		return
 	}
 
@@ -647,7 +722,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"subject", event.Subject,
 			"reason", evalResult.Reason,
 		)
-		writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodePolicyDenied, TraceID: traceID})
+		writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodePolicyDenied, TraceID: traceID})
 		return
 	}
 	if sourceIdentity != nil {
@@ -661,6 +736,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				OwnerID:      policy.GitHubID(targetIdentity.OwnerID),
 				RepositoryID: policy.GitHubID(targetIdentity.RepositoryID),
 			},
+			h.githubIssuerURLs...,
 		)
 		if relationship.Allowed {
 			endStage(relationshipSpan, "allowed", "")
@@ -675,7 +751,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if h.slogger != nil {
 				h.slogger.Warn("source-to-target relationship denied", "trace_id", traceID, "scope", req.Scope, "identity", req.Identity, "reason", relationship.Reason)
 			}
-			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodePolicyDenied, TraceID: traceID})
+			writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodePolicyDenied, TraceID: traceID})
 			return
 		}
 	}
@@ -711,7 +787,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// or does not grant, which would let a caller map out a policy it
 		// cannot read. Operators get the full reason from the audit log via
 		// trace_id, the same contract as every other denial here.
-		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "requested permissions are not permitted by the trust policy", Code: CodeBadRequest, TraceID: traceID})
+		writeError(w, r, http.StatusBadRequest, ErrorResponse{Error: "requested permissions are not permitted by the trust policy", Code: CodeBadRequest, TraceID: traceID})
 		return
 	}
 	// Repository scopes always mint for the one resolved immutable target.
@@ -734,7 +810,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			},
 			YAMLPolicy:     bundle.FromPolicy(pol),
 			Claims:         claims,
-			SourceIdentity: bundleSourceIdentity(sourceIdentity, h.requireImmutableSubjectClaims),
+			SourceIdentity: bundleSourceIdentity(sourceIdentity, immutableSubjectRequired),
 			TargetIdentity: bundleTargetIdentity(targetIdentity),
 			Requested: &bundle.InputRequested{
 				// The narrowed set, not the policy ceiling. Enterprise Rego
@@ -809,7 +885,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"error", evalErr,
 			)
 			w.Header().Set("Retry-After", retryAfter)
-			writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "service unavailable", Code: code, TraceID: traceID})
+			writeError(w, r, http.StatusServiceUnavailable, ErrorResponse{Error: "service unavailable", Code: code, TraceID: traceID})
 			return
 		}
 		if decision.EvaluatedDigest != "" {
@@ -836,7 +912,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"bundle_digest", event.BundleDigest,
 				"reasons", decision.Reasons,
 			)
-			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeOrgPolicyDenied, TraceID: traceID})
+			writeError(w, r, http.StatusForbidden, ErrorResponse{Error: "forbidden", Code: CodeOrgPolicyDenied, TraceID: traceID})
 			return
 		}
 		if decision.Evaluated {
@@ -871,7 +947,7 @@ func (h *ExchangeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"error", err,
 			"hint", classifyUpstreamError(err),
 		)
-		writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: "upstream error", Code: CodeUpstream, TraceID: traceID})
+		writeUpstreamError(w, r, err, traceID)
 		return
 	}
 
@@ -1006,6 +1082,24 @@ func extractBearer(r *http.Request) string {
 	return strings.TrimPrefix(auth, "Bearer ")
 }
 
+// writeError writes resp with the help text for its code, in the languages
+// the request's Accept-Language picks (ADR 0021).
+func writeError(w http.ResponseWriter, r *http.Request, status int, resp ErrorResponse) {
+	langs := help.Negotiate(r.Header.Get("Accept-Language"))
+	resp.Help = help.For(resp.Code, langs)
+	if resp.Help != nil {
+		setHelpLanguage(w, langs)
+	}
+	writeJSON(w, status, resp)
+}
+
+// setHelpLanguage labels a response that carries help text with its
+// languages, and tells caches that Accept-Language chose them.
+func setHelpLanguage(w http.ResponseWriter, langs []help.Language) {
+	w.Header().Set("Content-Language", help.ContentLanguage(langs))
+	w.Header().Add("Vary", "Accept-Language")
+}
+
 // writeJSON writes a JSON response with the given status code.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -1122,11 +1216,31 @@ func remoteIP(r *http.Request, trustForwarded bool) string {
 	return addr
 }
 
+// writeUpstreamError answers a failed GitHub call with 502. When GitHub was
+// rate limited or failing, it passes GitHub's wait on as Retry-After, so a
+// client backs off instead of failing the job. The wait describes GitHub's
+// health or the App's quota, never a policy or a repository's contents.
+func writeUpstreamError(w http.ResponseWriter, r *http.Request, err error, traceID string) {
+	var mintErr *github.TokenMintError
+	if errors.As(err, &mintErr) && mintErr.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(mintErr.RetryAfter/time.Second)))
+	}
+	writeError(w, r, http.StatusBadGateway, ErrorResponse{Error: "upstream error", Code: CodeUpstream, TraceID: traceID})
+}
+
 // classifyUpstreamError extracts an actionable hint from a GitHub API
 // error for structured logging. Operators can search for these hints.
 func classifyUpstreamError(err error) string {
+	var orgRepoErr *policy.OrgPolicyRepoError
+	var accessErr *github.RepositoryAccessError
 	msg := err.Error()
 	switch {
+	case errors.As(err, &orgRepoErr) && errors.As(err, &accessErr):
+		return orgPolicyRepoAccessHint(accessErr.RepositorySelection)
+	case errors.As(err, &accessErr):
+		return "The GitHub App installation cannot access this repository. Add the repository to the installation's repository access, or check that it exists."
+	case errors.Is(err, github.ErrTargetScopeNotCanonical):
+		return "The scope does not match GitHub's canonical owner/repository spelling. Request the exact spelling GitHub reports."
 	case strings.Contains(msg, "is not installed on organization"):
 		return "GitHub App is not installed on the target organization. Install it via the GitHub organization settings."
 	case strings.Contains(msg, "authentication failed"):
@@ -1139,6 +1253,22 @@ func classifyUpstreamError(err error) string {
 		return "Request to GitHub API timed out. Check network connectivity and GitHub API status."
 	default:
 		return "Unexpected GitHub API error. Check the error field for details."
+	}
+}
+
+// orgPolicyRepoAccessHint names the fix when the installation cannot reach
+// the org policy repository. Each hint says the exchange failed closed,
+// because an operator who expects a fallback to the requesting repository
+// would otherwise look for the fault there.
+func orgPolicyRepoAccessHint(repositorySelection string) string {
+	const failsClosed = " Exchanges fail closed until then: github-sts does not fall back to the requesting repository's policy."
+	switch repositorySelection {
+	case "selected":
+		return "The org policy repository set by org_policy_repo is not among the selected repositories of the GitHub App installation. An organization owner must add it to the installation's repository access." + failsClosed
+	case "all":
+		return "The org policy repository set by org_policy_repo does not exist in this organization. Create it, or correct or remove org_policy_repo." + failsClosed
+	default:
+		return "The org policy repository set by org_policy_repo does not exist or is not among the repositories of the GitHub App installation. Add it to the installation's repository access, or create it." + failsClosed
 	}
 }
 

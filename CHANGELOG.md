@@ -1,5 +1,74 @@
 # Changelog
 
+## [0.1.4](https://github.com/Depthmark/github-sts/compare/v0.1.3...v0.1.4) (2026-11-21)
+
+
+### ✨ Features
+
+* **client:** include code and trace_id in exchange errors ([#136](https://github.com/Depthmark/github-sts/issues/136)) ([c16c3c0](https://github.com/Depthmark/github-sts/commit/c16c3c042299de41307f6b2ddd25bb284bc4f2a6))
+* send Retry-After on GitHub rate limits and 5xx ([#137](https://github.com/Depthmark/github-sts/issues/137)) ([0161ef6](https://github.com/Depthmark/github-sts/commit/0161ef607e03fc4e21d05942ee4464c75f782eb1))
+
+
+### 🐛 Bug Fixes
+
+* return 503 oidc_unavailable when issuer keys cannot be fetched ([#134](https://github.com/Depthmark/github-sts/issues/134)) ([86ceb51](https://github.com/Depthmark/github-sts/commit/86ceb515bb7286ed62dd5733ad5da95faca3eda0))
+* say when the org policy repository is missing from the GitHub App installation ([#135](https://github.com/Depthmark/github-sts/issues/135)) ([87923d6](https://github.com/Depthmark/github-sts/commit/87923d6e979b95ff9250d4519ac141bfb034ae28))
+* say which repository the GitHub App installation cannot access ([#133](https://github.com/Depthmark/github-sts/issues/133)) ([99daa89](https://github.com/Depthmark/github-sts/commit/99daa89876c66a131ed638164eb3e326dee26ff1))
+
+
+### 📦 Dependencies
+
+* **deps:** bump chainguard/go from `5755728` to `163bd55` in the docker-dependencies group ([#131](https://github.com/Depthmark/github-sts/issues/131)) ([187e505](https://github.com/Depthmark/github-sts/commit/187e505cb4436c9f4cf3fec9bba734d240116a22))
+* **deps:** bump github.com/open-policy-agent/opa from 1.22.2 to 1.22.4 in the golang-dependencies group ([#132](https://github.com/Depthmark/github-sts/issues/132)) ([2fcf69b](https://github.com/Depthmark/github-sts/commit/2fcf69be767f8de6f0490856e2f991c93c3e4eaf))
+* **deps:** bump the docker-dependencies group with 2 updates ([#125](https://github.com/Depthmark/github-sts/issues/125)) ([9efb54e](https://github.com/Depthmark/github-sts/commit/9efb54eba94540a0c2fd7e99cdccd0f6c3da9f81))
+* **deps:** bump the github-actions-dependencies group across 1 directory with 3 updates ([#129](https://github.com/Depthmark/github-sts/issues/129)) ([ea72466](https://github.com/Depthmark/github-sts/commit/ea724667a281bd7ce687d270c1c7b209f296604e))
+* **deps:** bump the golang-dependencies group across 1 directory with 4 updates ([#128](https://github.com/Depthmark/github-sts/issues/128)) ([ae24379](https://github.com/Depthmark/github-sts/commit/ae2437989126dfb20a8d8fb58847abcd195d4de0))
+
+## [0.1.3](https://github.com/Depthmark/github-sts/compare/v0.1.2...v0.1.3) (2026-11-03)
+
+
+### ✨ Features
+
+* accept GitHub.com enterprise issuers ([#124](https://github.com/Depthmark/github-sts/issues/124)) ([28350a6](https://github.com/Depthmark/github-sts/commit/28350a6719a4677b700dced501e273681c966477))
+* add a skill for github-sts admin to create bundle ([#108](https://github.com/Depthmark/github-sts/issues/108)) ([bf9330b](https://github.com/Depthmark/github-sts/commit/bf9330b47de12782c26bb20ba7eccbf001faa797))
+* add a skill to help user create an identity and consume the ser… ([#107](https://github.com/Depthmark/github-sts/issues/107)) ([fd80f69](https://github.com/Depthmark/github-sts/commit/fd80f6936dd75e2731b6e36bd6ee55381d30f95c))
+* sign App JWTs with a key held in Azure Key Vault ([#121](https://github.com/Depthmark/github-sts/issues/121)) ([f2192f5](https://github.com/Depthmark/github-sts/commit/f2192f5ad24dbf7f805b71be22bf7bd0ae27fc30))
+
+
+### 📦 Dependencies
+
+* **deps:** bump github.com/sigstore/sigstore from 1.11.0 to 1.11.1 in the golang-dependencies group ([#115](https://github.com/Depthmark/github-sts/issues/115)) ([e3bf50a](https://github.com/Depthmark/github-sts/commit/e3bf50a93e41bef9a37434280b28225b93ab3aa6))
+* **deps:** bump github/codeql-action/upload-sarif from 4.38.3 to 4.39.0 in the github-actions-dependencies group ([#116](https://github.com/Depthmark/github-sts/issues/116)) ([291cae4](https://github.com/Depthmark/github-sts/commit/291cae4e8d70615c7813102edf0cde67980e60b3))
+* **deps:** bump the docker-dependencies group with 2 updates ([#101](https://github.com/Depthmark/github-sts/issues/101)) ([28eb6a0](https://github.com/Depthmark/github-sts/commit/28eb6a0ab5108b102e0540417037b7b12324f9d3))
+* **deps:** bump the docker-dependencies group with 2 updates ([#110](https://github.com/Depthmark/github-sts/issues/110)) ([fe0fcc3](https://github.com/Depthmark/github-sts/commit/fe0fcc31d2be00721e99b3fbf856585697f66531))
+* **deps:** bump the docker-dependencies group with 2 updates ([#114](https://github.com/Depthmark/github-sts/issues/114)) ([ece0246](https://github.com/Depthmark/github-sts/commit/ece0246c30f8a8daf89f53f4ec1c37dda8916eed))
+* **deps:** bump the docker-dependencies group with 2 updates ([#117](https://github.com/Depthmark/github-sts/issues/117)) ([d7ca85b](https://github.com/Depthmark/github-sts/commit/d7ca85bb39318c787fe8b041589d921027e6ac25))
+* **deps:** bump the github-actions-dependencies group across 1 directory with 2 updates ([#105](https://github.com/Depthmark/github-sts/issues/105)) ([bfe6ca0](https://github.com/Depthmark/github-sts/commit/bfe6ca0c191b77b2d34aac2a50175a02c7f3a3b4))
+* **deps:** bump the github-actions-dependencies group with 2 updates ([#119](https://github.com/Depthmark/github-sts/issues/119)) ([ffcdf42](https://github.com/Depthmark/github-sts/commit/ffcdf426edce00b2cfa27946723979514d5796ab))
+* **deps:** bump the github-actions-dependencies group with 4 updates ([#111](https://github.com/Depthmark/github-sts/issues/111)) ([09d5f28](https://github.com/Depthmark/github-sts/commit/09d5f285f88bb280df0e93666f6a3c30b14b3563))
+* **deps:** bump the golang-dependencies group across 1 directory with 12 updates ([#112](https://github.com/Depthmark/github-sts/issues/112)) ([52d9697](https://github.com/Depthmark/github-sts/commit/52d96979c805de5ef9bd3bc33513f6b1a88bc71f))
+* **deps:** bump the golang-dependencies group across 1 directory with 5 updates ([#123](https://github.com/Depthmark/github-sts/issues/123)) ([490ebeb](https://github.com/Depthmark/github-sts/commit/490ebeb2cce8ee499cc196f4eb418cad4d579894))
+
+## [0.1.2](https://github.com/Depthmark/github-sts/compare/v0.1.1...v0.1.2) (2026-09-27)
+
+
+### ✨ Features
+
+* add child span for tracing token exchange ([#88](https://github.com/Depthmark/github-sts/issues/88)) ([b167290](https://github.com/Depthmark/github-sts/commit/b167290dc9ad7fc66da7caeff8e4cebdd14667be))
+* allow rate limit aware routing of the of an application ([#97](https://github.com/Depthmark/github-sts/issues/97)) ([902bcad](https://github.com/Depthmark/github-sts/commit/902bcad279a528a47e1669908d760323df19a784))
+* improve docker build by running a buildkit native for cross-com… ([#92](https://github.com/Depthmark/github-sts/issues/92)) ([02c53cf](https://github.com/Depthmark/github-sts/commit/02c53cf7db3dc94455f9ff9f139e4a48d27cf890))
+
+
+### 📦 Dependencies
+
+* **deps:** bump actions/deploy-pages from 5.0.0 to 5.0.1 in the github-actions-dependencies group ([#87](https://github.com/Depthmark/github-sts/issues/87)) ([d3a4288](https://github.com/Depthmark/github-sts/commit/d3a4288d02ec82f3e9691ac869eaed95b102df9b))
+* **deps:** bump chainguard/go from `dfc7276` to `ab5ed13` in the docker-dependencies group ([#99](https://github.com/Depthmark/github-sts/issues/99)) ([f5cad3f](https://github.com/Depthmark/github-sts/commit/f5cad3f1da4456a706d72c18d3b647ec6c0f27f1))
+* **deps:** bump chainguard/go from `ebb11e4` to `9168db8` in the docker-dependencies group ([#85](https://github.com/Depthmark/github-sts/issues/85)) ([a26f4c9](https://github.com/Depthmark/github-sts/commit/a26f4c9acf98e3f45f9ae3eaedb0148cfc36ce93))
+* **deps:** bump github/codeql-action/upload-sarif from 4.37.9 to 4.38.0 in the github-actions-dependencies group ([#96](https://github.com/Depthmark/github-sts/issues/96)) ([9ea215e](https://github.com/Depthmark/github-sts/commit/9ea215ec5514d757ef04fc53b4b80322351437fd))
+* **deps:** bump github/codeql-action/upload-sarif from 4.38.0 to 4.38.1 in the github-actions-dependencies group ([#100](https://github.com/Depthmark/github-sts/issues/100)) ([9dc0fcd](https://github.com/Depthmark/github-sts/commit/9dc0fcdfb23bf422624a0daf92dcea7a3c93a4c7))
+* **deps:** bump the docker-dependencies group with 2 updates ([#94](https://github.com/Depthmark/github-sts/issues/94)) ([0a167e3](https://github.com/Depthmark/github-sts/commit/0a167e39c1b2cc46810eb52f6fecc4586750c7e3))
+* **deps:** bump the golang-dependencies group across 1 directory with 12 updates ([#90](https://github.com/Depthmark/github-sts/issues/90)) ([cf3a826](https://github.com/Depthmark/github-sts/commit/cf3a826f0be402f3c6984f9ca9d8c2e0cec7a0e3))
+
 ## [0.1.1](https://github.com/Depthmark/github-sts/compare/v0.1.0...v0.1.1) (2026-09-07)
 
 
